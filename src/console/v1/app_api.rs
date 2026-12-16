@@ -1,4 +1,6 @@
-use crate::app::model::{AppManagerRaftReq, AppManagerReq, AppManagerResult, RegisterType};
+use crate::app::model::{
+    AppManagerRaftReq, AppManagerReq, AppManagerResult, AppParam, RegisterType,
+};
 use crate::common::model::{ApiResult, PageResult, UserSession};
 use crate::common::share_data::ShareData;
 use crate::console::model::app::{AppInfoParam, AppQueryListRequest};
@@ -8,6 +10,30 @@ use actix_http::HttpMessage;
 use actix_web::web::Data;
 use actix_web::{web, HttpResponse, Responder};
 use std::sync::Arc;
+
+fn check_app_permission(req: &actix_web::HttpRequest, param: &AppParam) -> Option<HttpResponse> {
+    let extensions = req.extensions();
+    let Some(session) = extensions.get::<Arc<UserSession>>() else {
+        return Some(HttpResponse::Ok().json(ApiResult::<()>::error(
+            ERROR_CODE_SYSTEM_ERROR.to_string(),
+            Some("user session is invalid".to_string()),
+        )));
+    };
+    if !session
+        .namespace_privilege
+        .check_permission(&param.namespace)
+        || !session.app_privilege.check_permission(&param.app_name)
+    {
+        return Some(HttpResponse::Ok().json(ApiResult::<()>::error(
+            ERROR_CODE_NO_APP_PERMISSION.to_string(),
+            Some(format!(
+                "user no app permission:{}/{}",
+                param.namespace, param.app_name
+            )),
+        )));
+    }
+    None
+}
 
 pub(crate) async fn query_app_list(
     req: actix_web::HttpRequest,
@@ -49,19 +75,8 @@ pub(crate) async fn query_app_info(
             Some("app name is empty!".to_string()),
         ));
     }
-    let app_privilege = if let Some(session) = req.extensions().get::<Arc<UserSession>>() {
-        session.app_privilege.clone()
-    } else {
-        return HttpResponse::Ok().json(ApiResult::<()>::error(
-            ERROR_CODE_SYSTEM_ERROR.to_string(),
-            Some("user session is invalid".to_string()),
-        ));
-    };
-    if !app_privilege.check_permission(&param.app_name) {
-        return HttpResponse::Ok().json(ApiResult::<()>::error(
-            ERROR_CODE_NO_APP_PERMISSION.to_string(),
-            Some(format!("user no app permission:{}", &param.app_name)),
-        ));
+    if let Some(response) = check_app_permission(&req, &param) {
+        return response;
     }
     if let Ok(Ok(AppManagerResult::AppInfo(info))) = share_data
         .app_manager
@@ -89,18 +104,17 @@ pub(crate) async fn set_app(
             Some("app name is empty!".to_string()),
         ));
     }
-    let app_privilege = if let Some(session) = req.extensions().get::<Arc<UserSession>>() {
-        session.app_privilege.clone()
-    } else {
+    if let Some(response) = check_app_permission(&req, &param) {
+        return response;
+    }
+    if param
+        .access_token
+        .as_ref()
+        .is_some_and(|token| !token.is_valid())
+    {
         return HttpResponse::Ok().json(ApiResult::<()>::error(
-            ERROR_CODE_SYSTEM_ERROR.to_string(),
-            Some("user session is invalid".to_string()),
-        ));
-    };
-    if !app_privilege.check_permission(&param.app_name) {
-        return HttpResponse::Ok().json(ApiResult::<()>::error(
-            ERROR_CODE_NO_APP_PERMISSION.to_string(),
-            Some(format!("user no app permission:{}", &param.app_name)),
+            "INVALID_PARAMETER".to_string(),
+            Some("访问密钥最多 512 个字符，仅支持不含空格的可见 ASCII 字符".to_string()),
         ));
     }
     if let Ok(_) = share_data
@@ -125,19 +139,8 @@ pub(crate) async fn remove_app(
     web::Json(param): web::Json<AppInfoParam>,
 ) -> impl Responder {
     let param = param.to_param();
-    let app_privilege = if let Some(session) = req.extensions().get::<Arc<UserSession>>() {
-        session.app_privilege.clone()
-    } else {
-        return HttpResponse::Ok().json(ApiResult::<()>::error(
-            ERROR_CODE_SYSTEM_ERROR.to_string(),
-            Some("user session is invalid".to_string()),
-        ));
-    };
-    if !app_privilege.check_permission(&param.app_name) {
-        return HttpResponse::Ok().json(ApiResult::<()>::error(
-            ERROR_CODE_NO_APP_PERMISSION.to_string(),
-            Some(format!("user no app permission:{}", &param.app_name)),
-        ));
+    if let Some(response) = check_app_permission(&req, &param) {
+        return response;
     }
     if let Ok(Ok(AppManagerResult::AppInfo(Some(info)))) = share_data
         .app_manager
@@ -169,7 +172,7 @@ pub(crate) async fn remove_app(
     {
         HttpResponse::Ok().json(ApiResult::success(Some(())))
     } else {
-        let error_msg = format!("remove_app error,param:{:?}", &param);
+        let error_msg = format!("remove_app error,app_key:{:?}", param.build_app_key());
         HttpResponse::Ok().json(ApiResult::<()>::error(
             ERROR_CODE_SYSTEM_ERROR.to_string(),
             Some(error_msg),

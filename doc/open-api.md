@@ -2,9 +2,9 @@
 
 ## 概述
 
-本文档描述了 Ratch Job 系统的 HTTP Open API 接口，所有接口都以 `/ratch/v1/job/` 开头。
+本文档介绍 Ratch Job 的任务管理 Open API 和执行器接入接口。任务管理接口使用 `/ratch/v1/` 前缀。
 
-基础地址：`http://127.0.0.1:8725`
+HTTP API 示例地址：`http://127.0.0.1:8725`。请将 `127.0.0.1` 替换为调用方可以访问的调度节点地址。
 
 ---
 
@@ -612,3 +612,56 @@ curl -X GET "http://127.0.0.1:8725/ratch/v1/app/list"
 - `500`: 系统内部错误
 
 当接口调用失败时，会返回相应的错误信息和错误码。
+
+---
+
+## 执行器注册、心跳和注销
+
+执行器启动后调用注册接口，并定期重发相同的请求作为心跳。停止时调用注销接口。
+
+| 操作 | 请求路径 |
+|------|----------|
+| 注册或发送心跳 | `POST /xxl-job-admin/api/registry` |
+| 注销 | `POST /xxl-job-admin/api/registryRemove` |
+
+执行器接口前缀由节点的 `DEFAULT_XXL_JOB_ADMIN_PREFIX_PATH` 配置决定。通过控制台 OpenDoc 阅读时，上表和示例会显示该节点实际使用的路径。
+
+### 请求参数
+
+请求体为 JSON，请求头 `XXL-JOB-ACCESS-TOKEN` 使用执行器的专用密钥；未配置专用密钥时，使用 `RATCH_XXL_DEFAULT_ACCESS_TOKEN`。
+
+| 参数名 | 类型 | 说明 |
+|--------|------|------|
+| registryGroup | string | 执行器使用 `EXECUTOR` |
+| registryKey | string | 应用名，默认命名空间为 `xxl`；指定命名空间时使用 `ns://dev/my-executor` 格式 |
+| registryValue | string | 调度节点可以访问的执行器地址 |
+
+### 注册示例
+
+```sh
+curl -X POST 'http://127.0.0.1:8725/xxl-job-admin/api/registry' \
+  -H 'Content-Type: application/json' \
+  -H "XXL-JOB-ACCESS-TOKEN: ${XXL_JOB_ACCESS_TOKEN}" \
+  -d '{"registryGroup":"EXECUTOR","registryKey":"my-executor","registryValue":"http://192.168.1.10:9999/"}'
+```
+
+## 执行器任务回调
+
+**接口地址：** `POST /xxl-job-admin/api/callback`
+
+执行器完成任务后调用此接口上报结果，密钥请求头与注册接口相同。请求体为 JSON 数组。
+
+| 参数名 | 类型 | 说明 |
+|--------|------|------|
+| logId | number | 调度节点下发的执行记录 ID |
+| logDateTim | number | 调度节点下发的执行记录时间戳；字段名遵循兼容协议，以 `Tim` 结尾 |
+| handleCode | number | 执行结果，`200` 表示成功 |
+| handleMsg | string | 可选的执行结果说明 |
+
+### 执行器接口响应
+
+注册、注销和回调均以响应体中的 `code` 判断结果。`200` 表示成功，`500` 表示失败（例如密钥校验失败）；失败时 HTTP 状态也可能是 `200`。
+
+```json
+{"content":null,"code":200,"msg":null}
+```

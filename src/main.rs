@@ -116,6 +116,7 @@ async fn run_console_web(source_app_data: Arc<ShareData>) {
         let source_app_data = source_app_data.clone();
         let app_data = Data::new(source_app_data.clone());
         App::new()
+            .app_data(Data::from(source_app_data.app_config.clone()))
             .app_data(app_data)
             .wrap(CheckLogin::new(source_app_data))
             .wrap(middleware::Logger::default())

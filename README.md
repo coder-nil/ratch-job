@@ -166,7 +166,7 @@ ratchjob
 |RATCH_GRPC_CLUSTER_PORT|grpc端口(用于raft集群通信)|OpenApi+200|8925|0.1.x|
 |RATCH_DATA_DIR|本地数据库文件夹, 会在系统运行时自动创建|linux,MacOS默认为~/.local/share/ratchjob/ratch_db;windows,docker默认为ratch_db|ratch_db|0.1.x|
 |DEFAULT_XXL_JOB_ADMIN_PREFIX_PATH|自定义xxl-job api路径|/xxl-job-admin|/xxl-job-admin|0.1.x|
-|RATCH_XXL_DEFAULT_ACCESS_TOKEN|xxl-job全局token|default_token|default_token|0.1.x|
+|RATCH_XXL_DEFAULT_ACCESS_TOKEN|未配置专用密钥时使用的 XXL-JOB 全局密钥|default_token|default_token|0.1.x|
 |RATCH_RAFT_NODE_ID|节点id|1|1|0.1.x|
 |RATCH_RAFT_NODE_ADDR|节点地址Ip:GrpcPort,单节点运行时每次启动都会生效；多节点集群部署时，只取加入集群时配置的值|127.0.0.1:GrpcPort|127.0.0.1:8925|0.1.x|
 |RATCH_RAFT_AUTO_INIT|是否当做主节点初始化,(只在每一次启动时生效)|节点1时默认为true,节点非1时为false|true|0.1.x|
@@ -230,6 +230,13 @@ xxl.job.accessToken=default_token
 ```
 
 把两项设置为ratch-job对应的信息，打包运行，如果正常可在ratch-job控制台-> 执行器管理查看到执行器与其实例信息。
+
+**为单个执行器设置访问密钥**
+
+- 在「执行器管理 → 应用列表」新增或编辑应用，在「访问密钥」中填写专用密钥。同一命名空间下该执行器的所有实例都应配置相同的 `xxl.job.accessToken`。
+- 双向通信沿用 `XXL-JOB-ACCESS-TOKEN` 请求头：服务端校验注册、心跳、注销及任务回调；任务下发和日志读取则携带该执行器的密钥。配置专用密钥后，全局密钥不能代替它。
+- 新建时留空则继续使用 `RATCH_XXL_DEFAULT_ACCESS_TOKEN`；编辑时留空会保留现有密钥，选择「清除专用密钥」才会恢复使用全局配置。自动注册的执行器在密钥变更后需要重新注册。
+- 密钥不会在列表或详情中返回。服务端需要保存密钥以发起请求，请保护数据目录、备份和 Raft 集群通信；建议在所有节点升级后再配置专用密钥。
 
 
 ![](https://github.com/ratch-job/ratch-job/raw/master/doc/assets/imgs/20250331003904.png)

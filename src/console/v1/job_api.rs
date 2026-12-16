@@ -543,6 +543,23 @@ pub(crate) async fn query_job_task_log(
             )),
         ));
     }
+    // This is the task's original executor, which can differ from the job's
+    // current executor after the job configuration has been edited.
+    let app_key = if task_info.app_name.is_empty() {
+        job_info.build_app_key()
+    } else {
+        crate::app::model::AppKey::new(task_info.app_name.clone(), task_info.namespace.clone())
+    };
+    if !session.app_privilege.check_permission(&app_key.app_name)
+        || !session
+            .namespace_privilege
+            .check_permission(&app_key.namespace)
+    {
+        return HttpResponse::Ok().json(ApiResult::<()>::error(
+            ERROR_CODE_NO_APP_PERMISSION.to_string(),
+            Some(format!("user no app permission:{}", &app_key.app_name)),
+        ));
+    }
     let log_param = JobLogParam {
         log_id: task_id,
         log_date_time: Some(task_info.trigger_time as u64 * 1000),
@@ -552,6 +569,7 @@ pub(crate) async fn query_job_task_log(
         .task_request_actor
         .send(TaskLogRequestCmd {
             addr: instance_addr.clone(),
+            app_key,
             param: log_param,
         })
         .await

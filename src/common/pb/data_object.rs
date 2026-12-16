@@ -329,6 +329,7 @@ pub struct AppInfoDo<'a> {
     pub register_type: Cow<'a, str>,
     pub tmp: bool,
     pub instances: Vec<data_object::AppInstanceDo<'a>>,
+    pub access_token: Cow<'a, str>,
 }
 
 impl<'a> MessageRead<'a> for AppInfoDo<'a> {
@@ -342,6 +343,7 @@ impl<'a> MessageRead<'a> for AppInfoDo<'a> {
                 Ok(34) => msg.register_type = r.read_string(bytes).map(Cow::Borrowed)?,
                 Ok(40) => msg.tmp = r.read_bool(bytes)?,
                 Ok(50) => msg.instances.push(r.read_message::<data_object::AppInstanceDo>(bytes)?),
+                Ok(58) => msg.access_token = r.read_string(bytes).map(Cow::Borrowed)?,
                 Ok(t) => { r.read_unknown(bytes, t)?; }
                 Err(e) => return Err(e),
             }
@@ -359,6 +361,7 @@ impl<'a> MessageWrite for AppInfoDo<'a> {
         + if self.register_type == "" { 0 } else { 1 + sizeof_len((&self.register_type).len()) }
         + if self.tmp == false { 0 } else { 1 + sizeof_varint(*(&self.tmp) as u64) }
         + self.instances.iter().map(|s| 1 + sizeof_len((s).get_size())).sum::<usize>()
+        + if self.access_token == "" { 0 } else { 1 + sizeof_len(self.access_token.len()) }
     }
 
     fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
@@ -368,6 +371,7 @@ impl<'a> MessageWrite for AppInfoDo<'a> {
         if self.register_type != "" { w.write_with_tag(34, |w| w.write_string(&**&self.register_type))?; }
         if self.tmp != false { w.write_with_tag(40, |w| w.write_bool(*&self.tmp))?; }
         for s in &self.instances { w.write_with_tag(50, |w| w.write_message(s))?; }
+        if self.access_token != "" { w.write_with_tag(58, |w| w.write_string(&self.access_token))?; }
         Ok(())
     }
 }

@@ -1,8 +1,9 @@
 use crate::app::app_index::{AppIndex, AppQueryParam};
 use crate::app::model::{
-    AppInfo, AppInfoDto, AppInstance, AppInstanceDto, AppInstanceKey, AppKey, AppManagerRaftReq,
-    AppManagerRaftResult, AppManagerReq, AppManagerResult, AppParam, AppRouteRequest,
-    AppRouteResponse, InstanceTimeoutInfo, RegisterType,
+    AppInfo, AppInfoDto, AppInstance, AppInstanceDto, AppInstanceKey, AppInstanceParam, AppKey,
+    AppManagerRaftReq, AppManagerRaftResult, AppManagerReq, AppManagerResult, AppParam,
+    AppRouteRequest, AppRouteResponse, CheckExecutorAccess, GetExecutorAccessToken,
+    InstanceTimeoutInfo, RegisterType,
 };
 use crate::common::app_config::AppConfig;
 use crate::common::constant::{APP_INFO_TABLE_NAME, EMPTY_ARC_STR};
@@ -55,6 +56,17 @@ impl AppManager {
             if let Some(register_type) = app_param.register_type {
                 app_info.register_type = register_type;
             }
+            app_info.tmp = false;
+            if let Some(access_token) = app_param.access_token {
+                if app_info.access_token != access_token && app_info.is_auto() {
+                    // Existing automatic addresses must re-register with the new credential.
+                    app_info.instance_map.clear();
+                    if let Some(task_manager) = &self.task_manager {
+                        task_manager.do_send(TaskManagerReq::SetAppInstances(key.clone(), vec![]));
+                    }
+                }
+                app_info.access_token = access_token;
+            }
             Self::set_app_instance_addrs(
                 app_info,
                 app_param.instance_addrs,
@@ -71,6 +83,7 @@ impl AppManager {
                 app_param.register_type.unwrap_or(RegisterType::Auto),
                 false,
             );
+            app_info.access_token = app_param.access_token.unwrap_or_default();
             Self::set_app_instance_addrs(
                 &mut app_info,
                 app_param.instance_addrs,
@@ -94,14 +107,16 @@ impl AppManager {
         }
         let addrs: Vec<Arc<String>> = app_info.instance_map.keys().cloned().collect();
         if let Some(task_manager) = task_manager.as_ref() {
-            if !addrs.is_empty() {
-                task_manager.do_send(TaskManagerReq::SetAppInstances(key, addrs));
-            }
+            task_manager.do_send(TaskManagerReq::SetAppInstances(key, addrs));
         }
     }
 
     fn remove_app(&mut self, key: AppKey) {
-        self.app_map.remove(&key);
+        if self.app_map.remove(&key).is_some() {
+            if let Some(task_manager) = &self.task_manager {
+                task_manager.do_send(TaskManagerReq::SetAppInstances(key.clone(), vec![]));
+            }
+        }
         let mut has_namespace = false;
         for app_key in self.app_map.keys() {
             if app_key.namespace == key.namespace {
@@ -150,6 +165,10 @@ impl AppManager {
         if let Some(old_app_info) = self.app_map.get_mut(&key) {
             old_app_info.label = app_info.label;
             old_app_info.register_type = app_info.register_type;
+            if old_app_info.access_token != app_info.access_token {
+                old_app_info.instance_map = app_info.instance_map;
+            }
+            old_app_info.access_token = app_info.access_token;
             old_app_info.tmp = app_info.tmp;
         } else {
             self.app_index
@@ -343,9 +362,23 @@ impl AppManager {
         list
     }
 
+    // Older persisted registry entries have no auth field; they can only affect
+    // executors without a dedicated token. New HTTP requests always carry auth.
+    fn allows_registry(&self, param: &AppInstanceParam) -> bool {
+        let token = self
+            .app_map
+            .get(&param.app_key)
+            .map(|app| &app.access_token);
+        match &param.auth {
+            Some(auth) => auth.allows(token),
+            None => token.is_none_or(|token| token.is_empty()),
+        }
+    }
+
     fn app_route_request(&mut self, req: AppRouteRequest) -> anyhow::Result<AppRouteResponse> {
         match req {
             AppRouteRequest::RegisterInstance(param) => {
+                anyhow::ensure!(self.allows_registry(&param), "access-token is error");
                 self.register_app_instance(
                     param.app_key,
                     param.instance_addr,
@@ -353,6 +386,7 @@ impl AppManager {
                 );
             }
             AppRouteRequest::UnregisterInstance(param) => {
+                anyhow::ensure!(self.allows_registry(&param), "access-token is error");
                 self.unregister_app_instance(param.app_key, param.instance_addr);
             }
             AppRouteRequest::GetAllInstanceAddrs => {
@@ -536,6 +570,9 @@ impl Handler<AppManagerRaftReq> for AppManager {
                 self.remove_app(key);
             }
             AppManagerRaftReq::RegisterInstance(param) => {
+                if !self.allows_registry(&param) {
+                    return Ok(AppManagerRaftResult::Unauthorized);
+                }
                 self.register_app_instance(
                     param.app_key,
                     param.instance_addr,
@@ -543,10 +580,46 @@ impl Handler<AppManagerRaftReq> for AppManager {
                 );
             }
             AppManagerRaftReq::UnregisterInstance(param) => {
+                if !self.allows_registry(&param) {
+                    return Ok(AppManagerRaftResult::Unauthorized);
+                }
                 self.unregister_app_instance(param.app_key, param.instance_addr);
             }
         }
         Ok(AppManagerRaftResult::None)
+    }
+}
+
+impl Handler<CheckExecutorAccess> for AppManager {
+    type Result = bool;
+
+    fn handle(&mut self, msg: CheckExecutorAccess, _ctx: &mut Context<Self>) -> Self::Result {
+        if msg.0.is_empty() {
+            return msg.1.global_match;
+        }
+        msg.0.iter().all(|key| {
+            msg.1
+                .allows(self.app_map.get(key).map(|app| &app.access_token))
+        })
+    }
+}
+
+impl Handler<GetExecutorAccessToken> for AppManager {
+    type Result = anyhow::Result<Option<crate::app::access::AccessToken>>;
+
+    fn handle(&mut self, msg: GetExecutorAccessToken, _ctx: &mut Context<Self>) -> Self::Result {
+        if let Some(app) = self
+            .app_map
+            .get(&msg.0)
+            .filter(|app| !app.access_token.is_empty())
+        {
+            anyhow::ensure!(
+                msg.1.iter().all(|addr| app.instance_map.contains_key(addr)),
+                "executor address is not registered for this application"
+            );
+            return Ok(Some(app.access_token.clone()));
+        }
+        Ok(None)
     }
 }
 
@@ -566,5 +639,194 @@ impl Handler<RaftApplyDataRequest> for AppManager {
             }
         }
         Ok(RaftApplyDataResponse::None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::access::{AccessToken, ExecutorAuth};
+
+    fn key(namespace: &str) -> AppKey {
+        AppKey::new(
+            Arc::new("executor".to_string()),
+            Arc::new(namespace.to_string()),
+        )
+    }
+
+    fn update(key: &AppKey, token: Option<&str>) -> AppParam {
+        AppParam {
+            app_name: key.app_name.clone(),
+            namespace: key.namespace.clone(),
+            label: None,
+            register_type: None,
+            instance_addrs: None,
+            last_modified_time: now_second_u32(),
+            access_token: token.map(AccessToken::from_stored),
+        }
+    }
+
+    fn auth(token: Option<&str>) -> ExecutorAuth {
+        ExecutorAuth::new(token.map(str::as_bytes), "global-test-token")
+    }
+
+    #[actix::test]
+    async fn registry_and_callbacks_enforce_namespace_scoped_tokens() {
+        let manager = AppManager::new().start();
+        let secure = key("secure");
+        let legacy = key("legacy");
+        let address = Arc::new("http://127.0.0.1:9999/".to_string());
+        manager
+            .send(AppManagerRaftReq::UpdateApp(update(
+                &secure,
+                Some("dedicated-test-token"),
+            )))
+            .await
+            .unwrap()
+            .unwrap();
+        let param = |key: &AppKey, auth| AppInstanceParam {
+            app_key: key.clone(),
+            instance_addr: address.clone(),
+            last_modified_time: now_second_u32(),
+            auth,
+        };
+        for invalid in [
+            Some(auth(None)),
+            Some(auth(Some("global-test-token"))),
+            None,
+        ] {
+            let response = manager
+                .send(AppManagerRaftReq::RegisterInstance(param(&secure, invalid)))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(response, AppManagerRaftResult::Unauthorized));
+        }
+        for (key, token) in [
+            (&secure, "dedicated-test-token"),
+            (&legacy, "global-test-token"),
+        ] {
+            let response = manager
+                .send(AppManagerRaftReq::RegisterInstance(param(
+                    key,
+                    Some(auth(Some(token))),
+                )))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(response, AppManagerRaftResult::None));
+        }
+        let response = manager
+            .send(AppManagerRaftReq::UnregisterInstance(param(
+                &secure,
+                Some(auth(Some("global-test-token"))),
+            )))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(response, AppManagerRaftResult::Unauthorized));
+        assert_eq!(
+            manager
+                .send(GetExecutorAccessToken(
+                    secure.clone(),
+                    vec![address.clone()]
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            "dedicated-test-token"
+        );
+        assert!(manager
+            .send(GetExecutorAccessToken(
+                secure.clone(),
+                vec![Arc::new("http://127.0.0.1:8888/".to_owned())]
+            ))
+            .await
+            .unwrap()
+            .is_err());
+        assert!(manager
+            .send(GetExecutorAccessToken(
+                legacy.clone(),
+                vec![address.clone()]
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none());
+        assert!(manager
+            .send(CheckExecutorAccess(
+                vec![secure.clone()],
+                auth(Some("dedicated-test-token"))
+            ))
+            .await
+            .unwrap());
+        assert!(!manager
+            .send(CheckExecutorAccess(
+                vec![secure.clone(), legacy],
+                auth(Some("dedicated-test-token"))
+            ))
+            .await
+            .unwrap());
+
+        manager
+            .send(AppManagerRaftReq::UpdateApp(update(&secure, None)))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(manager
+            .send(CheckExecutorAccess(
+                vec![secure.clone()],
+                auth(Some("dedicated-test-token"))
+            ))
+            .await
+            .unwrap());
+        manager
+            .send(AppManagerRaftReq::UpdateApp(update(&secure, Some(""))))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(manager
+            .send(CheckExecutorAccess(
+                vec![secure.clone()],
+                auth(Some("global-test-token"))
+            ))
+            .await
+            .unwrap());
+        assert!(
+            matches!(manager.send(AppManagerReq::GetAppInstanceAddrs(secure)).await.unwrap().unwrap(), AppManagerResult::AppInstanceAddrs(addrs) if addrs.is_empty())
+        );
+    }
+
+    #[test]
+    fn snapshot_persists_token_but_console_dto_does_not_expose_it() {
+        let mut manager = AppManager::new();
+        let key = key("snapshot");
+        let token = "snapshot-test-token";
+        manager.register_app_instance(
+            key.clone(),
+            Arc::new("http://127.0.0.1:9999/".to_owned()),
+            now_second_u32(),
+        );
+        manager.update_app(update(&key, Some(token)));
+        let app = &manager.app_map[&key];
+        assert!(!app.tmp);
+        assert!(app.instance_map.is_empty());
+        let mut bytes = vec![];
+        Writer::new(&mut bytes).write_message(&app.to_do()).unwrap();
+        let decoded: AppInfoDo = BytesReader::from_bytes(&bytes)
+            .read_message(&bytes)
+            .unwrap();
+        assert_eq!(AppInfo::from(decoded).access_token.as_str(), token);
+        let old = AppInfo::from(AppInfoDo::default());
+        assert!(old.access_token.is_empty());
+        for with_addrs in [true, false] {
+            let dto = serde_json::to_value(AppInfoDto::new_from(app, with_addrs)).unwrap();
+            assert_eq!(dto["hasAccessToken"], true);
+            assert!(dto.get("accessToken").is_none());
+            assert!(!dto.to_string().contains(token));
+        }
+        assert!(!format!("{:?}", update(&key, Some(token))).contains(token));
     }
 }

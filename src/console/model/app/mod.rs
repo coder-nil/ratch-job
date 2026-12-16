@@ -1,3 +1,4 @@
+use crate::app::access::AccessToken;
 use crate::app::app_index::AppQueryParam;
 use crate::app::model::{AppParam, RegisterType};
 use crate::common::datetime_utils::now_second_u32;
@@ -15,6 +16,8 @@ pub struct AppInfoParam {
     pub label: Option<Arc<String>>,
     pub register_type: Option<String>,
     pub instance_addrs: Option<Vec<Arc<String>>>,
+    #[serde(skip_serializing)]
+    pub access_token: Option<AccessToken>,
 }
 
 impl AppInfoParam {
@@ -25,6 +28,7 @@ impl AppInfoParam {
             label: self.label,
             register_type: self.register_type.map(|s| RegisterType::from_str(&s)),
             instance_addrs: self.instance_addrs,
+            access_token: self.access_token,
             last_modified_time: now_second_u32(),
         }
     }

@@ -3,36 +3,44 @@ use crate::common::get_app_version;
 use crate::console::v1::console_api_v1;
 use crate::openapi::openapi_config;
 use crate::openapi::xxljob::xxl_api_config;
+use crate::task_drawer;
 use actix_web::web::ServiceConfig;
 use actix_web::{web, HttpResponse, Responder};
 use mime_guess::from_path;
 use ratchjob_web_dist_wrap::get_embedded_file;
 use std::sync::Arc;
 
-fn handle_embedded_file_inner(path: &str, cache: bool) -> HttpResponse {
+mod opendoc;
+
+fn handle_embedded_file_with_cache(path: &str) -> HttpResponse {
     match get_embedded_file(path) {
         Some(content) => {
             let mut resp = HttpResponse::Ok();
             resp.content_type(from_path(path).first_or_octet_stream().as_ref());
-            if cache {
-                resp.insert_header(("Cache-Control", "max-age=604800, public"));
-            }
+            resp.insert_header(("Cache-Control", "max-age=604800, public"));
             resp.body(content.data.into_owned())
         }
         None => HttpResponse::NotFound().body("404 Not Found"),
     }
 }
 
-fn handle_embedded_file(path: &str) -> HttpResponse {
-    handle_embedded_file_inner(path, false)
-}
-
-fn handle_embedded_file_with_cache(path: &str) -> HttpResponse {
-    handle_embedded_file_inner(path, true)
-}
-
 pub(crate) async fn index() -> impl Responder {
-    handle_embedded_file("index.html")
+    let Some(page) = get_embedded_file("index.html") else {
+        return HttpResponse::NotFound().body("404 Not Found");
+    };
+    // 主题须在发行包样式之后加载。
+    let mut html = String::from_utf8_lossy(&page.data).replacen(
+        "</head>",
+        concat!("<style>", include_str!("console.css"), "</style></head>"),
+        1,
+    );
+    if task_drawer::entry().is_some() {
+        html = html.replacen(task_drawer::UPSTREAM_ENTRY, task_drawer::PATCHED_ENTRY, 1);
+    }
+    HttpResponse::Ok()
+        .content_type("text/html; charset=utf-8")
+        .insert_header(("Cache-Control", "no-cache"))
+        .body(html)
 }
 
 #[actix_web::get("/server.svg")]
@@ -53,7 +61,19 @@ pub(crate) async fn assets(path: web::Path<String>) -> impl Responder {
 
 #[actix_web::get("/ratchjob/assets/{_:.*}")]
 pub(crate) async fn console_assets(path: web::Path<String>) -> impl Responder {
-    let file = format!("ratchjob/assets/{}", path.as_ref());
+    let file = format!("{}{}", task_drawer::ASSET_DIR, path.as_ref());
+    if let Some(name) = file.strip_prefix(task_drawer::PATCHED_ASSET_DIR) {
+        let Some(script) = task_drawer::entry() else {
+            return HttpResponse::NotFound().body("404 Not Found");
+        };
+        if file == task_drawer::PATCHED_ENTRY {
+            return HttpResponse::Ok()
+                .content_type("text/javascript; charset=utf-8")
+                .insert_header(("Cache-Control", "no-cache"))
+                .body(script);
+        }
+        return handle_embedded_file_with_cache(&format!("{}{name}", task_drawer::ASSET_DIR));
+    }
     handle_embedded_file_with_cache(&file)
 }
 
@@ -106,6 +126,115 @@ pub fn console_page_config(config: &mut ServiceConfig) {
         .service(web::resource("/ratchjob/index.html").route(web::get().to(index)))
         .service(web::resource("/ratchjob/404").route(web::get().to(index)))
         .service(web::resource("/ratchjob/nopermission").route(web::get().to(index)))
+        .service(web::resource("/ratchjob/opendoc").route(web::get().to(opendoc::page)))
         .service(web::resource("/ratchjob/manage/{_:.*}").route(web::get().to(index)))
         .service(web::resource("/ratchjob/p/{_:.*}").route(web::get().to(index)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actix_web::{test, App};
+
+    #[actix_web::test]
+    async fn serves_opendoc_on_the_console_with_the_configured_api_paths() {
+        let config = AppConfig {
+            http_api_port: 9725,
+            xxl_job_prefix_path: "/job-admin".to_owned(),
+            ..Default::default()
+        };
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(config))
+                .configure(console_page_config),
+        )
+        .await;
+        let request = test::TestRequest::get()
+            .uri("/ratchjob/opendoc")
+            .to_request();
+        let response = test::call_service(&app, request).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.headers().get("Content-Type").unwrap(),
+            "text/html; charset=utf-8"
+        );
+        let body = test::read_body(response).await;
+        let html = std::str::from_utf8(&body).unwrap();
+        for path in ["/api/registry", "/api/registryRemove", "/api/callback"] {
+            assert!(html.contains(&format!("POST /job-admin{path}")));
+        }
+        assert!(!html.contains("/xxl-job-admin/api/"));
+        assert!(html.contains("http://127.0.0.1:9725/ratch/v1/job/create"));
+        assert!(html.contains("<table>"));
+        assert!(html.contains("<pre><code"));
+        assert!(html.contains(r##"href="#section-2""##));
+        assert!(html.contains(r#"<h2 id="section-2">"#));
+
+        let request = test::TestRequest::get()
+            .uri("/ratchjob/manage/opendoc")
+            .to_request();
+        let response = test::call_service(&app, request).await;
+        assert_eq!(response.status(), 200);
+        let body = test::read_body(response).await;
+        assert!(std::str::from_utf8(&body)
+            .unwrap()
+            .contains(task_drawer::PATCHED_ENTRY));
+
+        use crate::user::permission::UserRoleHelper;
+        for path in ["/ratchjob/manage/opendoc", "/ratchjob/opendoc"] {
+            assert!(UserRoleHelper::match_url_by_base(path, "GET"));
+            assert!(!UserRoleHelper::match_url_by_base(path, "POST"));
+        }
+    }
+
+    #[actix_web::test]
+    async fn serves_patched_console_with_isolated_lazy_assets() {
+        let app = test::init_service(App::new().configure(console_page_config)).await;
+        let req = test::TestRequest::get()
+            .uri("/ratchjob/manage/namespace")
+            .to_request();
+        let response = test::call_service(&app, req).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers().get("Cache-Control").unwrap(), "no-cache");
+        let body = test::read_body(response).await;
+        let html = std::str::from_utf8(&body).unwrap();
+        assert!(html.contains(&format!(r#"src="/{}""#, task_drawer::PATCHED_ENTRY)));
+        assert!(!html.contains(&format!(r#"src="/{}""#, task_drawer::UPSTREAM_ENTRY)));
+
+        let req = test::TestRequest::get()
+            .uri(&format!("/{}", task_drawer::PATCHED_ENTRY))
+            .to_request();
+        let response = test::call_service(&app, req).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers().get("Cache-Control").unwrap(), "no-cache");
+        let body = test::read_body(response).await;
+        assert_eq!(body.as_ref(), task_drawer::entry().unwrap().as_bytes());
+
+        let entry_name = task_drawer::UPSTREAM_ENTRY
+            .strip_prefix(task_drawer::ASSET_DIR)
+            .unwrap();
+        assert_eq!(
+            task_drawer::PATCHED_ENTRY.strip_prefix(task_drawer::PATCHED_ASSET_DIR),
+            Some(entry_name)
+        );
+        for name in [
+            "NamespaceListPage-1b0d147a.js",
+            "NamespaceListPage-111f3af3.css",
+            "AppMonitor-1a7b8d23.js",
+            "AppMonitor-16587244.css",
+        ] {
+            let original = get_embedded_file(&format!("{}{name}", task_drawer::ASSET_DIR)).unwrap();
+            let req = test::TestRequest::get()
+                .uri(&format!("/{}{name}", task_drawer::PATCHED_ASSET_DIR))
+                .to_request();
+            let response = test::call_service(&app, req).await;
+            assert_eq!(response.status(), 200, "{name}");
+            let body = test::read_body(response).await;
+            assert_eq!(body.as_ref(), original.data.as_ref(), "{name}");
+            if name.ends_with(".js") {
+                let script = std::str::from_utf8(&body).unwrap();
+                assert!(script.contains(&format!(r#"from"./{entry_name}""#)));
+            }
+        }
+    }
 }

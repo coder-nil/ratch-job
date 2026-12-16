@@ -1,3 +1,4 @@
+use crate::app::access::{ExecutorAuth, ACCESS_TOKEN_HEADER};
 use crate::common::share_data::ShareData;
 use crate::metrics::core::MetricsManager;
 use crate::metrics::metrics_key::MetricsKey;
@@ -66,22 +67,23 @@ where
     fn call(&self, request: ServiceRequest) -> Self::Future {
         let start = SystemTime::now();
         let path = request.path();
-        let xxl_token_check_success =
-            if path.starts_with(self.share_data.app_config.xxl_job_prefix_path.as_str()) {
-                let xxl_token = if let Some(v) = request.headers().get("XXL-JOB-ACCESS-TOKEN") {
-                    v.to_str().unwrap_or_default().to_owned()
-                } else {
-                    "".to_owned()
-                };
-                self.share_data
-                    .app_config
-                    .xxl_default_access_token
-                    .is_empty()
-                    || self.share_data.app_config.xxl_default_access_token.as_str()
-                        == xxl_token.as_str()
-            } else {
-                true
-            };
+        let config = &self.share_data.app_config;
+        let prefix = config.xxl_job_prefix_path.as_str();
+        // These three endpoints resolve the executor before checking its token.
+        let xxl_endpoint = matches!(
+            path.strip_prefix(prefix),
+            Some("/api/registry" | "/api/registryRemove" | "/api/callback")
+        );
+        let xxl_token_check_success = xxl_endpoint
+            || !path.starts_with(prefix)
+            || ExecutorAuth::new(
+                request
+                    .headers()
+                    .get(ACCESS_TOKEN_HEADER)
+                    .map(|value| value.as_bytes()),
+                &config.xxl_default_access_token,
+            )
+            .global_match;
         let ignore_metrics = false;
         let service = self.service.clone();
         let share_data = self.share_data.clone();

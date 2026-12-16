@@ -1,0 +1,282 @@
+/* 仅使用控制台的业务类名，不依赖 Vue 构建生成的作用域编号。 */
+#app {
+  --ink: #152d49;
+  --accent: #215dd7;
+  --canvas: #f2f6fb;
+  --line: #dce5f0;
+  color: var(--ink);
+  font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+#app :is(a, button, [role="button"]):focus-visible {
+  outline: 3px solid #619aff;
+  outline-offset: 2px;
+}
+
+/* 登录页与导航共用分支调度标记。 */
+#app .sider-header::before,
+#app .container .wrap:has(.login_form) .header::before {
+  content: "";
+  display: inline-block;
+  width: 32px;
+  height: 32px;
+  margin-right: 10px;
+  vertical-align: middle;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23215dd7'/%3E%3Cpath d='M7 16h5q4 0 4-4t4-4h5M12 16q4 0 4 4t4 4h5' fill='none' stroke='white' stroke-width='2'/%3E%3Cg fill='white'%3E%3Ccircle cx='7' cy='16' r='3'/%3E%3Ccircle cx='24' cy='8' r='3'/%3E%3Ccircle cx='24' cy='24' r='3'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+#app .container:has(.login_form) {
+  overflow: auto;
+  padding: 24px 16px;
+  background: radial-gradient(#d6e1ef 1px, transparent 1px) center / 22px 22px var(--canvas);
+}
+
+#app .container .wrap:has(> .login_form) {
+  width: min(400px, 100%);
+  min-width: 0;
+  height: auto;
+  margin: auto;
+  padding: clamp(20px, 5vw, 36px);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 18px 52px #152d4914;
+}
+
+#app .container .wrap:has(> .login_form) .header {
+  background: transparent;
+  color: var(--ink);
+  height: auto;
+  line-height: 36px;
+  text-align: left;
+  font-size: 21px;
+  font-weight: 650;
+  margin-bottom: 24px;
+}
+
+#app .login_form { padding: 0; border: 0; }
+#app .login_form .captcha_code { min-width: 0; }
+#app .login_btn {
+  height: 44px;
+  background: var(--accent);
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: 16px;
+}
+#app .login_btn:hover { background: #174cb7; }
+#app .login_btn:active { background: #143e90; }
+
+/* 保留应用计算的顶栏高度、侧栏宽度和表格滚动区域。 */
+#app .header-wrap,
+#app .header-wrap :is(.sider-header, .header) { background: var(--ink); }
+#app .sider-header { font-size: 16px; font-weight: 650; }
+
+/* 顶栏工具：选中项用实色，更多菜单与语言选择共享边框和高度。 */
+#app .header-wrap .header:has(.console-lang) {
+  --header-control-size: 36px;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 0 12px;
+}
+#app .header-wrap .header:has(.console-lang) > .wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  align-self: center;
+  height: var(--header-control-size);
+  padding: 0;
+}
+#app .header-wrap .header:has(.console-lang) > .more { width: auto; flex: none; }
+#app .console-lang, #app .console-account-trigger {
+  box-sizing: border-box;
+  height: var(--header-control-size);
+  border: 1px solid #52657d;
+  border-radius: 8px;
+  background: #223b58;
+  color: #e1eaf5;
+}
+#app .console-lang { display: flex; align-items: center; gap: 2px; padding: 2px; }
+#app .console-lang button, #app .console-account-trigger {
+  cursor: pointer;
+  font: 600 13px / 1 system-ui, sans-serif;
+  transition: background-color 120ms, color 120ms;
+}
+#app .console-lang button {
+  min-width: 40px;
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #d7e3f0;
+}
+#app .console-lang button[aria-pressed="true"] { color: #183250; background: #eaf2ff; cursor: default; }
+#app .console-account-trigger { display: grid; place-items: center; width: var(--header-control-size); }
+#app .console-account-trigger .dropdown { display: block; }
+#app .console-account-trigger:is(:hover, [aria-expanded="true"]),
+#app .console-lang button[aria-pressed="false"]:hover { background: #385774; color: white; }
+#app .console-account-trigger:active, #app .console-lang button[aria-pressed="false"]:active { background: #486582; }
+
+/* 菜单挂载到 body；只改账号菜单，不影响任务筛选等下拉框。 */
+.console-account-menu.n-dropdown {
+  --n-color: #fff !important;
+  --n-border-radius: 10px !important;
+  --n-option-color-hover: #eaf2ff !important;
+  --n-option-text-color: #152d49 !important;
+  --n-option-text-color-hover: #152d49 !important;
+  --n-option-height: 40px !important;
+  min-width: 168px;
+  padding: 5px;
+  border: 1px solid #dce5f0;
+  box-shadow: 0 8px 24px #152d4926;
+}
+.console-account-menu .n-dropdown-option + .n-dropdown-option { border-top: 1px solid #e7edf5; }
+.console-account-menu [data-account-action="logout"] {
+  --n-option-text-color: #a8233c;
+  --n-option-text-color-hover: #a8233c;
+  --n-option-color-hover: #fff0f3;
+}
+@media (max-width: 420px) {
+  #app .header-wrap:has(.console-lang) .sider-header { width: auto; padding-inline: 12px 6px; }
+  #app .header-wrap .header:has(.console-lang) {
+    --header-control-size: 44px;
+    gap: 6px;
+    padding-right: 8px;
+  }
+  #app .console-lang button { min-width: 44px; }
+  .console-account-menu.n-dropdown { --n-option-height: 44px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #app .console-lang button, #app .console-account-trigger, .console-account-menu { transition: none !important; }
+}
+
+#app .side { border-color: var(--line); }
+#app .side :is(.group-item, .item) { border-radius: 6px; margin-block: 3px; }
+#app .side .select {
+  background: #eaf2ff;
+  box-shadow: inset 3px 0 var(--accent);
+  font-weight: 600;
+}
+#app .side .select .link { color: var(--accent); }
+#app .content-inner .console-opendoc {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--canvas);
+}
+#app .content-inner,
+#app .content-inner .wrap:has(> .content-wrap) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--canvas);
+}
+#app .content-inner .content-wrap { background: var(--canvas); }
+#app .content-inner .header { border-color: var(--line); }
+#app .content-inner .header .title { font-size: 16px; font-weight: 600; }
+#app .content-inner .form-container { border: 1px solid var(--line); padding-inline: 14px; }
+#app .content-inner .query-params { gap: 10px; flex-wrap: wrap; }
+#app .content-inner .paramWrap { min-width: 0; max-width: 100%; }
+#app .content-inner .queryButton { margin-left: auto; }
+#app .content-inner .n-data-table { font-variant-numeric: tabular-nums; }
+#app .content-inner .n-data-table-th { color: var(--ink); background: #f4f7fb; font-weight: 600; }
+
+@media (max-width: 768px) {
+  #app .content-inner .content-wrap { padding: 6px; }
+  #app .content-inner .form-container { padding-inline: 8px; }
+  #app .content-inner .paramWrap > * { max-width: 100%; }
+  #app .content-inner .header { overflow-x: auto; white-space: nowrap; }
+  #app .content-inner .queryButton { flex-wrap: wrap; gap: 6px; }
+}
+
+/* 抽屉由 Naive UI 挂载到 body；仅调整复用的任务表单壳。 */
+.task-create-drawer .yRFZRW_fullWrap {
+  position: relative;
+  width: 100% !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+}
+.task-create-drawer .yRFZRW_fullHeader {
+  min-height: 56px;
+  padding-inline: 4px 12px;
+  border-color: #dce5f0;
+}
+.task-create-drawer .yRFZRW_title { font-size: 18px; font-weight: 650; }
+.task-create-drawer .yRFZRW_content { padding: clamp(12px, 3vw, 24px); }
+.task-create-drawer .yRFZRW_footer {
+  padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
+  border-color: #dce5f0;
+}
+.task-create-drawer button:focus-visible { outline: 2px solid #215dd7; outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .n-drawer.task-create-drawer { transition-duration: 0s !important; }
+}
+
+/* 首页统计独立于任务列表布局。 */
+ratch-task-overview {
+  display: block;
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: clamp(12px, 3vw, 40px);
+  background: var(--canvas);
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.task-overview-header, .task-overview-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.task-overview-header h1 { font-size: clamp(23px, 3vw, 32px); line-height: 1.2; }
+.task-overview-header p { margin-top: 5px; color: #4c6079; }
+.task-overview-header button {
+  min-height: 40px;
+  padding: 0 14px;
+  color: var(--accent);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.task-overview-header button:hover:not(:disabled) { background: #ebf2ff; }
+.task-overview-header button:disabled { opacity: .65; cursor: wait; }
+.task-overview-message { color: #4c6079; min-height: 1.5em; margin-top: 8px; }
+.task-overview-metrics, .task-overview-detail {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.task-overview-metrics > div, .task-overview-detail > section { min-width: 0; padding: clamp(12px, 2vw, 24px); }
+.task-overview-metrics > div + div, .task-overview-detail > section + section { border-left: 1px solid var(--line); }
+.task-overview-metrics dt, .task-overview-hint { color: #4c6079; }
+.task-overview-metrics dd[data-metric] { font-size: clamp(21px, 4vw, 40px); font-weight: 680; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.task-overview-hint { font-size: 12px; }
+.task-overview-detail { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); margin-top: 18px; }
+.task-overview-detail h2 { font-size: 17px; }
+.task-overview-section-head a { color: var(--accent); text-underline-offset: 3px; }
+.task-overview-statuses li { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 17px; }
+.task-overview-statuses li div { grid-column: 1 / -1; background: #eaf0f8; height: 7px; border-radius: 6px; overflow: hidden; }
+.task-overview-statuses li i { display: block; height: 100%; width: 0; background: var(--status-color); }
+ratch-task-overview [data-status="SUCCESS"] { --status-color: #14734f; }
+ratch-task-overview [data-status="FAIL"] { --status-color: #b32d46; }
+ratch-task-overview [data-status="RUNNING"] { --status-color: #215dd7; }
+.task-overview-recent { margin-top: 8px; }
+.task-overview-recent li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.task-overview-recent li strong { flex: 1 1 9em; overflow-wrap: anywhere; }
+.task-overview-recent li span { color: var(--status-color, #4c6079); }
+.task-overview-recent time, .task-overview-empty { color: #4c6079; font-size: 13px; }
+
+@container (max-width: 520px) {
+  .task-overview-detail { grid-template-columns: minmax(0, 1fr); }
+  .task-overview-detail > section + section { border-left: 0; border-top: 1px solid var(--line); }
+}
+@container (max-width: 310px) {
+  .task-overview-metrics { grid-template-columns: minmax(0, 1fr); }
+  .task-overview-metrics > div + div { border-left: 0; border-top: 1px solid var(--line); }
+}

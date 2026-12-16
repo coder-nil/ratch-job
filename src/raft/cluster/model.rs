@@ -1,3 +1,4 @@
+use crate::app::access::ExecutorAuth;
 use crate::app::model::{AppRouteRequest, AppRouteResponse};
 use crate::metrics::timeline::model::{TimelineQueryParam, TimelineQueryResponse};
 use crate::raft::store::{ClientRequest, ClientResponse};
@@ -20,6 +21,7 @@ pub enum RouterRequest {
     AppRouteRequest(AppRouteRequest),
     RaftRequest(ClientRequest),
     MetricsTimelineQuery(TimelineQueryParam),
+    CheckExecutorCallback(Vec<u64>, ExecutorAuth),
 }
 
 impl From<ClientRequest> for RouterRequest {
@@ -46,6 +48,7 @@ pub enum RouterResponse {
     AppRouteResponse(AppRouteResponse),
     RaftResponse(ClientResponse),
     MetricsTimeLineResponse(TimelineQueryResponse),
+    ExecutorCallbackAccess(Option<Vec<u64>>),
 }
 
 impl From<ClientResponse> for RouterResponse {

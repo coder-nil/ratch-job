@@ -1,3 +1,4 @@
+use crate::app::model::AppKey;
 use crate::common::byte_utils::id_to_bin;
 use crate::common::constant::{
     EMPTY_ARC_STR, ERR_MSG_JOB_DISABLE, ERR_MSG_TASK_TIMEOUT, JOB_TASK_HISTORY_TABLE_NAME,
@@ -798,6 +799,25 @@ impl Handler<ScheduleManagerReq> for ScheduleManager {
             }
             ScheduleManagerReq::DelayFinishTasks(finish_tasks) => {
                 self.delay_finish_tasks(finish_tasks);
+            }
+            ScheduleManagerReq::GetCallbackTaskAppKeys(ids) => {
+                let keys = ids
+                    .into_iter()
+                    .filter_map(|id| {
+                        let task = self
+                            .running_task
+                            .get(&id)
+                            .or_else(|| self.history_task.task_log_map.get(&id))?;
+                        if task.app_name.is_empty() {
+                            return None;
+                        }
+                        Some((
+                            id,
+                            AppKey::new(task.app_name.clone(), task.namespace.clone()),
+                        ))
+                    })
+                    .collect();
+                return Ok(ScheduleManagerResult::CallbackTaskAppKeys(keys));
             }
             ScheduleManagerReq::QueryJobTaskLog(param) => {
                 let (total, list) = self.query_latest_history_task_logs(&param);

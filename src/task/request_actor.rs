@@ -1,3 +1,6 @@
+use crate::app::access::ACCESS_TOKEN_HEADER;
+use crate::app::core::AppManager;
+use crate::app::model::{AppKey, GetExecutorAccessToken};
 use crate::common::app_config::AppConfig;
 use crate::common::datetime_utils::now_second_u32;
 use crate::common::get_app_version;
@@ -18,6 +21,7 @@ pub struct TaskRequestActor {
     client: reqwest::Client,
     xxl_request_header: HashMap<String, String>,
     batch_call_manager: Option<Addr<BatchCallManager>>,
+    app_manager: Option<Addr<AppManager>>,
     request_semaphore: Arc<tokio::sync::Semaphore>,
     executor_log_response_max_bytes: usize,
     pub(crate) running_count: usize,
@@ -33,23 +37,46 @@ impl TaskRequestActor {
         );
         if !config.xxl_default_access_token.is_empty() {
             xxl_request_header.insert(
-                "XXL-JOB-ACCESS-TOKEN".to_owned(),
+                ACCESS_TOKEN_HEADER.to_owned(),
                 config.xxl_default_access_token.clone(),
             );
         }
-        let client = reqwest::Client::new();
+        // The XXL token is a custom header and must not be forwarded to redirect targets.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("executor HTTP client");
         Self {
             client,
             xxl_request_header,
             batch_call_manager: None,
+            app_manager: None,
             request_semaphore: Arc::new(tokio::sync::Semaphore::new(config.task_request_parallel)),
             executor_log_response_max_bytes: config.executor_log_response_max_bytes,
             running_count: 0,
         }
     }
 
+    async fn executor_headers(
+        app_manager: Option<Addr<AppManager>>,
+        key: AppKey,
+        addrs: Vec<Arc<String>>,
+        mut headers: HashMap<String, String>,
+    ) -> anyhow::Result<HashMap<String, String>> {
+        let app_manager =
+            app_manager.ok_or_else(|| anyhow::anyhow!("application manager unavailable"))?;
+        if let Some(token) = app_manager
+            .send(GetExecutorAccessToken(key, addrs))
+            .await??
+        {
+            headers.insert(ACCESS_TOKEN_HEADER.to_owned(), token.as_str().to_owned());
+        }
+        Ok(headers)
+    }
+
     async fn async_run_task(
         msg: TaskRequestCmd,
+        app_manager: Option<Addr<AppManager>>,
         xxl_request_header: HashMap<String, String>,
         client: reqwest::Client,
         semaphore: Arc<tokio::sync::Semaphore>,
@@ -62,14 +89,32 @@ impl TaskRequestActor {
         };
         match msg {
             TaskRequestCmd::RunTask(addr, param, task) => {
-                let r = Self::do_run_task(&addr, &param, &client, &xxl_request_header).await;
+                let key = AppKey::new(task.app_name.clone(), task.namespace.clone());
+                let r = match Self::executor_headers(
+                    app_manager,
+                    key,
+                    vec![addr.clone()],
+                    xxl_request_header,
+                )
+                .await
+                {
+                    Ok(headers) => Self::do_run_task(&addr, &param, &client, &headers).await,
+                    Err(err) => Err(err),
+                };
                 drop(permit);
                 Ok((r, Some(task)))
             }
-            TaskRequestCmd::RunBroadcastTask(addrs, param) => {
+            TaskRequestCmd::RunBroadcastTask(key, addrs, param) => {
+                let headers = Self::executor_headers(
+                    app_manager,
+                    key,
+                    addrs.as_ref().clone(),
+                    xxl_request_header,
+                )
+                .await?;
                 let mut r = Ok(());
                 for addr in addrs.iter() {
-                    let t = Self::do_run_task(addr, &param, &client, &xxl_request_header).await;
+                    let t = Self::do_run_task(addr, &param, &client, &headers).await;
                     if t.is_err() {
                         r = t;
                     }
@@ -98,9 +143,17 @@ impl Handler<TaskLogRequestCmd> for TaskRequestActor {
     fn handle(&mut self, msg: TaskLogRequestCmd, _ctx: &mut Context<Self>) -> Self::Result {
         let client = self.client.clone();
         let headers = self.xxl_request_header.clone();
+        let app_manager = self.app_manager.clone();
         let max_body_bytes = self.executor_log_response_max_bytes;
         Box::pin(
             async move {
+                let headers = Self::executor_headers(
+                    app_manager,
+                    msg.app_key,
+                    vec![msg.addr.clone()],
+                    headers,
+                )
+                .await?;
                 XxlClient::new(&client, &headers, &msg.addr)
                     .read_log(&msg.param, max_body_bytes)
                     .await
@@ -126,6 +179,7 @@ impl Inject for TaskRequestActor {
         _ctx: &mut Self::Context,
     ) {
         self.batch_call_manager = factory_data.get_actor();
+        self.app_manager = factory_data.get_actor();
     }
 }
 
@@ -137,35 +191,41 @@ impl Handler<TaskRequestCmd> for TaskRequestActor {
         let client = self.client.clone();
         let xxl_request_header = self.xxl_request_header.clone();
         let semaphore = self.request_semaphore.clone();
-        let fut = Self::async_run_task(msg, xxl_request_header, client, semaphore)
-            .into_actor(self)
-            .map(|res, act, _ctx| {
-                act.running_count -= 1;
-                match res {
-                    Ok((r, task_info)) => {
-                        if let Some(mut task_info) = task_info {
-                            match r {
-                                Ok(_) => {
-                                    task_info.status = TaskStatusType::Running;
-                                }
-                                Err(err) => {
-                                    log::error!("run task error:{}", &err);
-                                    task_info.status = TaskStatusType::Fail;
-                                    task_info.trigger_message = Arc::new(err.to_string());
-                                    task_info.finish_time = now_second_u32();
-                                }
-                            };
-                            if let Some(raft_request_route) = act.batch_call_manager.as_ref() {
-                                raft_request_route.do_send(BatchUpdateTaskManagerReq::UpdateTask(
-                                    Arc::new(task_info),
-                                ));
+        let fut = Self::async_run_task(
+            msg,
+            self.app_manager.clone(),
+            xxl_request_header,
+            client,
+            semaphore,
+        )
+        .into_actor(self)
+        .map(|res, act, _ctx| {
+            act.running_count -= 1;
+            match res {
+                Ok((r, task_info)) => {
+                    if let Some(mut task_info) = task_info {
+                        match r {
+                            Ok(_) => {
+                                task_info.status = TaskStatusType::Running;
                             }
+                            Err(err) => {
+                                log::error!("run task error:{}", &err);
+                                task_info.status = TaskStatusType::Fail;
+                                task_info.trigger_message = Arc::new(err.to_string());
+                                task_info.finish_time = now_second_u32();
+                            }
+                        };
+                        if let Some(raft_request_route) = act.batch_call_manager.as_ref() {
+                            raft_request_route.do_send(BatchUpdateTaskManagerReq::UpdateTask(
+                                Arc::new(task_info),
+                            ));
                         }
-                        Ok(TaskRequestResult::RunningCount(act.running_count))
                     }
-                    Err(err) => Err(err),
+                    Ok(TaskRequestResult::RunningCount(act.running_count))
                 }
-            });
+                Err(err) => Err(err),
+            }
+        });
         Box::pin(fut)
     }
 }

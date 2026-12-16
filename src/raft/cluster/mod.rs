@@ -2,15 +2,16 @@ pub mod model;
 pub mod node_manager;
 pub mod route;
 
-use crate::app::model::{AppManagerReq, AppManagerResult};
+use crate::app::model::{AppManagerReq, AppManagerResult, CheckExecutorAccess};
 use crate::common::share_data::ShareData;
 use crate::grpc::handler::RAFT_ROUTE_REQUEST;
 use crate::grpc::PayloadUtils;
 use crate::metrics::model::{MetricsRequest, MetricsResponse};
-use crate::raft::cluster::model::{RouterRequest, RouterResponse};
+use crate::raft::cluster::model::{RouteAddr, RouterRequest, RouterResponse};
 use crate::raft::join_node;
 use crate::raft::network::factory::RaftClusterRequestSender;
 use crate::raft::store::ClientRequest;
+use crate::schedule::model::actor_model::{ScheduleManagerReq, ScheduleManagerResult};
 use async_raft_ext::raft::ClientWriteRequest;
 use std::sync::Arc;
 
@@ -47,6 +48,32 @@ pub async fn handle_route(
             } else {
                 Err(anyhow::anyhow!("AppManagerReq::AppRouteRequest error"))
             }
+        }
+        RouterRequest::CheckExecutorCallback(ids, auth) => {
+            anyhow::ensure!(
+                matches!(
+                    app.raft_request_route.get_route_addr().await?,
+                    RouteAddr::Local
+                ),
+                "callback validation requires the Raft leader"
+            );
+            let ScheduleManagerResult::CallbackTaskAppKeys(tasks) = app
+                .schedule_manager
+                .send(ScheduleManagerReq::GetCallbackTaskAppKeys(ids))
+                .await??
+            else {
+                anyhow::bail!("could not resolve callback tasks");
+            };
+            let (ids, keys) = tasks.into_iter().unzip();
+            let allowed = app
+                .app_manager
+                .send(CheckExecutorAccess(keys, auth))
+                .await?;
+            // Ignore unknown/expired task IDs instead of applying finish markers
+            // to IDs we could not associate with an executor.
+            Ok(RouterResponse::ExecutorCallbackAccess(
+                allowed.then_some(ids),
+            ))
         }
         RouterRequest::MetricsTimelineQuery(param) => {
             if let MetricsResponse::TimelineResponse(resp) = app

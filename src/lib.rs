@@ -13,5 +13,6 @@ pub mod schedule;
 pub mod sequence;
 pub mod starter;
 pub mod task;
+mod task_drawer;
 pub mod user;
 pub mod web_config;

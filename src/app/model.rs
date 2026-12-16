@@ -1,3 +1,4 @@
+use crate::app::access::{AccessToken, ExecutorAuth};
 use crate::app::app_index::AppQueryParam;
 use crate::common::datetime_utils::now_second_u32;
 use crate::common::pb::data_object::{AppInfoDo, AppInstanceDo};
@@ -51,6 +52,7 @@ pub struct AppInfo {
     pub label: Arc<String>,
     pub register_type: RegisterType,
     pub tmp: bool,
+    pub access_token: AccessToken,
     pub instance_map: HashMap<Arc<String>, AppInstance>,
 }
 
@@ -68,6 +70,7 @@ impl AppInfo {
             label,
             register_type,
             instance_map: HashMap::new(),
+            access_token: AccessToken::default(),
             tmp,
         }
     }
@@ -87,6 +90,7 @@ impl AppInfo {
             label: Cow::Borrowed(&self.label),
             register_type: Cow::Borrowed(self.register_type.to_str()),
             tmp: self.tmp,
+            access_token: Cow::Borrowed(self.access_token.as_str()),
             instances,
         }
     }
@@ -110,6 +114,7 @@ impl<'a> From<AppInfoDo<'a>> for AppInfo {
             register_type: RegisterType::from_str(&record.register_type),
             instance_map,
             tmp: record.tmp,
+            access_token: AccessToken::from_stored(&record.access_token),
         }
     }
 }
@@ -270,6 +275,9 @@ pub struct AppInfoDto {
     pub register_type: String,
     pub instance_addrs: Option<Vec<Arc<String>>>,
     pub instance_count: usize,
+    pub has_access_token: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_token: Option<String>,
 }
 
 impl AppInfoDto {
@@ -291,6 +299,12 @@ impl AppInfoDto {
             register_type: app_info.register_type.to_str().to_owned(),
             instance_addrs,
             instance_count,
+            has_access_token: !app_info.access_token.is_empty(),
+            access_token: if app_info.access_token.is_empty() {
+                None
+            } else {
+                Some(app_info.access_token.as_str().to_owned())
+            },
         }
     }
 }
@@ -303,6 +317,8 @@ pub struct AppParam {
     pub label: Option<Arc<String>>,
     pub register_type: Option<RegisterType>,
     pub instance_addrs: Option<Vec<Arc<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_token: Option<AccessToken>,
     pub last_modified_time: u32,
 }
 
@@ -318,6 +334,8 @@ pub struct AppInstanceParam {
     pub app_key: AppKey,
     pub instance_addr: Arc<String>,
     pub last_modified_time: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<ExecutorAuth>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -334,6 +352,14 @@ pub enum AppRouteResponse {
     AllInstanceAddrs(Vec<AppInstanceDto>),
     None,
 }
+
+#[derive(Debug, Message)]
+#[rtype(result = "bool")]
+pub(crate) struct CheckExecutorAccess(pub Vec<AppKey>, pub ExecutorAuth);
+
+#[derive(Debug, Message)]
+#[rtype(result = "anyhow::Result<Option<AccessToken>>")]
+pub(crate) struct GetExecutorAccessToken(pub AppKey, pub Vec<Arc<String>>);
 
 #[derive(Debug, Message)]
 #[rtype(result = "anyhow::Result<AppManagerResult>")]
@@ -375,4 +401,5 @@ pub enum AppManagerRaftReq {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum AppManagerRaftResult {
     None,
+    Unauthorized,
 }

@@ -317,7 +317,12 @@ impl TaskManager {
                 continue;
             };
             task.execution_time = now_second;
-            let app_key = job_info.build_app_key();
+            // Retries retain the original executor identity for callback authentication.
+            if task.app_name.is_empty() {
+                task.app_name = job_info.app_name.clone();
+                task.namespace = job_info.namespace.clone();
+            }
+            let app_key = AppKey::new(task.app_name.clone(), task.namespace.clone());
             if let Some(app_instance_group) = self.app_instance_group.get_mut(&app_key) {
                 let select =
                     app_instance_group.select_instance(&job_info.router_strategy, job_info.id);
@@ -370,21 +375,8 @@ impl TaskManager {
                 index = 0;
             }
             match task_wrap.select_result {
-                InstanceAddrSelectResult::Fixed(addr) => {
-                    task_info.instance_addr = addr.clone();
-                    if index == 0 {
-                        if let Ok(Ok(TaskRequestResult::RunningCount(wait_count))) =
-                            task_request_actor
-                                .send(TaskRequestCmd::RunTask(addr, param, task_info))
-                                .await
-                        {
-                            index = wait_count;
-                        }
-                    } else {
-                        task_request_actor.do_send(TaskRequestCmd::RunTask(addr, param, task_info));
-                    }
-                }
-                InstanceAddrSelectResult::Selected(addr) => {
+                InstanceAddrSelectResult::Fixed(addr)
+                | InstanceAddrSelectResult::Selected(addr) => {
                     task_info.instance_addr = addr.clone();
                     if index == 0 {
                         if let Ok(Ok(TaskRequestResult::RunningCount(wait_count))) =
@@ -399,16 +391,17 @@ impl TaskManager {
                     }
                 }
                 InstanceAddrSelectResult::ALL(addrs) => {
+                    let app_key =
+                        AppKey::new(task_info.app_name.clone(), task_info.namespace.clone());
+                    let cmd = TaskRequestCmd::RunBroadcastTask(app_key, addrs, param);
                     if index == 0 {
                         if let Ok(Ok(TaskRequestResult::RunningCount(wait_count))) =
-                            task_request_actor
-                                .send(TaskRequestCmd::RunBroadcastTask(addrs, param))
-                                .await
+                            task_request_actor.send(cmd).await
                         {
                             index = wait_count;
                         }
                     } else {
-                        task_request_actor.do_send(TaskRequestCmd::RunBroadcastTask(addrs, param));
+                        task_request_actor.do_send(cmd);
                     }
                     task_info.status = TaskStatusType::Running;
                     task_list.push(Arc::new(task_info));

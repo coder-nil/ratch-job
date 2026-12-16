@@ -73,6 +73,7 @@ message AppInfoDo {
     string register_type = 4;
     bool tmp = 5;
     repeated AppInstanceDo instances= 6;
+    string access_token = 7;
 }
 
 message CacheItemDo {
