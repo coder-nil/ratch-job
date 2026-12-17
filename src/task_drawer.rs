@@ -1,3 +1,4 @@
+use crate::web_config::console_paths;
 use ratchjob_web_dist_wrap::get_embedded_file;
 use std::sync::OnceLock;
 
@@ -12,7 +13,9 @@ pub(crate) const PATCHED_ENTRY: &str = "ratchjob/assets/console-v1/index-aa881da
 const HOME: &str = r#"const BX=Hn(OX,[["render",MX],["__scopeId","data-v-9fcf5222"]]);"#;
 const OVERVIEW: &str = r#"const BX=Hn(OX,[["render",function(){return _e("ratch-task-overview",{locale:this.$i18n.locale,key:this.$i18n.locale})}],["__scopeId","data-v-9fcf5222"]]);"#;
 
-// LangSwitch and MoreSetting in the pinned console distribution.
+// Console header, LangSwitch and MoreSetting in the pinned distribution.
+const HEADER_TITLE: &str = r#"_e("div",{class:"sider-header"},"RATCH-JOB",-1)"#;
+const CONSOLE_TITLE: &str = r#"_e("div",{class:"sider-header"},"控制台",-1)"#;
 const LANG: &str = r#"V(s,{value:Ce(t),"onUpdate:value":[i[0]||(i[0]=l=>An(t)?t.value=l:null),Ce(o)],"rail-style":Ce(n)},{checked:ve(()=>i[1]||(i[1]=[dt("EN")])),unchecked:ve(()=>i[2]||(i[2]=[dt("中")])),_:1},8,["value","rail-style","onUpdate:value"])"#;
 const LANG_SEGMENTS: &str = r#"_e("div",{class:"console-lang",role:"group","aria-label":t.value?"界面语言":"Interface language"},[[true,"中文","zh"],[false,"EN","en"]].map(([selected,label,lang])=>_e("button",{type:"button",lang,"aria-label":selected?"中文":"English","aria-pressed":t.value===selected,onClick:()=>{if(t.value!==selected)o(selected)}},label)))"#;
 const MENU_STATE: &str =
@@ -20,10 +23,9 @@ const MENU_STATE: &str =
 const MENU_PROPS: &str = r#"V(l,{options:e.options,onSelect:e.handleSelect,size:"medium"},{default:ve(()=>[_e("span",_G,"#;
 const MENU_TRIGGER: &str = r#"V(l,{options:e.options,onSelect:e.handleSelect,size:"medium",trigger:"click",placement:"bottom-end",class:"console-account-menu",onUpdateShow:open=>e.accountMenuOpen=open,nodeProps:option=>option.key==="logout"?{"data-account-action":"logout"}:{}},{default:ve(()=>[_e("button",{class:"console-account-trigger",type:"button","aria-label":vf.current.value==="zh"?"账号菜单":"Account menu","aria-haspopup":"menu","aria-expanded":e.accountMenuOpen},"#;
 
-// This server embeds the console distribution, not its Vue source. Match only
-// the new-task handler and panel in JobListPage.vue from the pinned 0.1.12 build.
-// If either anchor changes, serve the original entry rather than a partial patch.
-const CREATE: &str = "w=function(){s.value={mode:Yr,...o},i.value=!0}";
+// This server embeds the console distribution, not its Vue source. Wrap only
+// the shared JobListPage.vue panel from the pinned 0.1.12 build. If the anchor
+// changes, serve the original entry rather than a partial patch.
 const PANEL: &str = concat!(
     r#"yr(V(Ce(yZ),{title:q.value,submitDisabled:Z.value,onClose:J,onSubmit:he},{default:ve(()=>["#,
     r#"V(K4,{ref_key:"jobDetailRef",ref:H,model:s.value,appList:h.value},null,8,["model","appList"])]),"#,
@@ -34,6 +36,11 @@ const PANEL: &str = concat!(
 const APP_FORM: &str = r#"V(f,{path:"registerType",label:Ce(n)("app.registerType")}"#;
 const APP_SUBMIT: &str = "instanceAddrs:S};qa.updateApp(_)";
 
+// Only the cross-job history page should use the execution-records label.
+const EXECUTION_RECORDS_LABEL: &str = r#"task_latest_list:"最近任务执行记录""#;
+const EXECUTION_RECORDS_TITLE: &str =
+    r#"_e("div",Cne,[_e("span",null,Ue(Ce(t)("menu.job_task_list")),1)])"#;
+
 pub(crate) fn entry() -> Option<&'static str> {
     static SCRIPT: OnceLock<Option<String>> = OnceLock::new();
     SCRIPT
@@ -41,6 +48,11 @@ pub(crate) fn entry() -> Option<&'static str> {
             let original = get_embedded_file(UPSTREAM_ENTRY)?;
             let script = patch(std::str::from_utf8(&original.data).ok()?)?;
             let script = patch_opendoc(patch_executor_access(patch_header(patch_overview(script))));
+            let script = patch_routes(patch_execution_records(script))?.replacen(
+                r#"namespace_management:"命名空间管理""#,
+                r#"namespace_management:"命名空间""#,
+                1,
+            );
             // Vite's preload URLs are root-relative; resolve them alongside
             // the imports, which are already relative to the entry script.
             Some(script.replace(
@@ -52,21 +64,13 @@ pub(crate) fn entry() -> Option<&'static str> {
 }
 
 fn patch(original: &str) -> Option<String> {
-    if original.matches(CREATE).count() != 1 || original.matches(PANEL).count() != 1 {
+    if original.matches(PANEL).count() != 1 {
         return None;
     }
     let panel = include_str!("task_drawer.js")
         .trim()
         .replace("__TASK_FORM__", PANEL);
-    Some(
-        original
-            .replacen(
-                CREATE,
-                "w=function(){s.value={mode:Yr,...o,openInTaskDrawer:!0},i.value=!0}",
-                1,
-            )
-            .replacen(PANEL, &panel, 1),
-    )
+    Some(original.replacen(PANEL, &panel, 1))
 }
 
 fn patch_overview(mut script: String) -> String {
@@ -78,6 +82,9 @@ fn patch_overview(mut script: String) -> String {
 }
 
 fn patch_header(mut script: String) -> String {
+    if script.matches(HEADER_TITLE).count() == 1 {
+        script = script.replacen(HEADER_TITLE, CONSOLE_TITLE, 1);
+    }
     if script.matches(LANG).count() == 1 {
         script = script.replacen(LANG, LANG_SEGMENTS, 1);
     }
@@ -92,6 +99,40 @@ fn patch_header(mut script: String) -> String {
     script
 }
 
+fn patch_execution_records(script: String) -> String {
+    if script.matches(EXECUTION_RECORDS_LABEL).count() != 1
+        || script.matches(EXECUTION_RECORDS_TITLE).count() != 1
+    {
+        return script;
+    }
+    script
+        .replacen(EXECUTION_RECORDS_LABEL, r#"task_latest_list:"执行记录""#, 1)
+        .replacen(
+            EXECUTION_RECORDS_TITLE,
+            &EXECUTION_RECORDS_TITLE.replace("menu.job_task_list", "menu.task_latest_list"),
+            1,
+        )
+}
+
+fn patch_routes(mut script: String) -> Option<String> {
+    const BASE: &str = r#"history:$te("/ratchjob")"#;
+    const HOME_REDIRECT: &str = r#"{path:"/",redirect:"/manage/index"},"#;
+    if script.matches(BASE).count() != 1 || script.matches(HOME_REDIRECT).count() != 1 {
+        return None;
+    }
+    script = script
+        .replacen(BASE, r#"history:$te("/")"#, 1)
+        .replacen(HOME_REDIRECT, "", 1)
+        .replace(r#""/ratchjob/404""#, r#""/404""#)
+        .replace("\"/p/login?", &format!("\"{}?", console_paths::LOGIN));
+    for &(old, new) in console_paths::PAGES {
+        if old != new {
+            script = script.replace(&format!("\"{old}\""), &format!("\"{new}\""));
+        }
+    }
+    Some(script)
+}
+
 // Insert the route and side-menu entry together in the pinned Vue bundle.
 fn patch_opendoc(script: String) -> String {
     const ROUTE: &str =
@@ -100,7 +141,10 @@ fn patch_opendoc(script: String) -> String {
     if script.matches(ROUTE).count() != 1 || script.matches(MENU).count() != 1 {
         return script;
     }
-    let route = r#"{path:"/manage/opendoc",name:"manage opendoc",meta:{title:"OpenDoc"},component:{render(){return _e("iframe",{class:"console-opendoc",src:"/ratchjob/opendoc",title:"OpenDoc",sandbox:"allow-same-origin"})}}}"#;
+    let route = format!(
+        r#"{{path:"/manage/opendoc",name:"manage opendoc",meta:{{title:"OpenDoc"}},component:{{render(){{return _e("iframe",{{class:"console-opendoc",src:"{}",title:"OpenDoc",sandbox:"allow-same-origin"}})}}}}}}"#,
+        console_paths::DOC_CONTENT
+    );
     let menu = r#"{name:"OpenDoc",path:"/manage/opendoc"}"#;
     script
         .replacen(ROUTE, &format!("{route},{ROUTE}"), 1)
@@ -126,11 +170,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn renames_the_namespace_menu_and_page_title() {
+        let script = entry().expect("embedded console bundle");
+        assert_eq!(
+            script.matches(r#"namespace_management:"命名空间""#).count(),
+            1
+        );
+        assert!(!script.contains(r#"namespace_management:"命名空间管理""#));
+    }
+
+    #[test]
     fn patches_the_pinned_console_distribution() {
         let script = entry().expect("task drawer anchors must match the embedded console");
-        assert_eq!(script.matches("openInTaskDrawer:!0").count(), 1);
-        assert_eq!(script.matches("class: 'task-create-drawer'").count(), 1);
-        assert_eq!(script.matches(PANEL).count(), 2);
+        assert_eq!(script.matches("class: 'job-form-drawer'").count(), 1);
+        assert!(script.contains(&format!("default: () => [{PANEL}]")));
+        assert_eq!(script.matches(PANEL).count(), 1);
     }
 
     #[test]
@@ -146,11 +200,29 @@ mod tests {
     #[test]
     fn patches_only_the_console_header_controls() {
         let script = entry().expect("embedded console bundle");
+        assert!(!script.contains(HEADER_TITLE));
+        assert_eq!(script.matches(CONSOLE_TITLE).count(), 1);
+        assert!(script.contains(r#""RATCH-JOB "+Ue(this.$t("login.login"))"#));
         assert!(!script.contains(LANG));
         assert!(!script.contains(MENU_PROPS));
         assert_eq!(script.matches(LANG_SEGMENTS).count(), 1);
         assert_eq!(script.matches(MENU_TRIGGER).count(), 1);
         assert_eq!(script.matches("accountMenuOpen:N(!1)").count(), 1);
+    }
+
+    #[test]
+    fn renames_the_cross_job_execution_records_menu_and_page_title() {
+        let script = entry().expect("embedded console bundle");
+        assert!(!script.contains(EXECUTION_RECORDS_LABEL));
+        assert!(!script.contains(EXECUTION_RECORDS_TITLE));
+        assert!(script.contains(r#"task_latest_list:"执行记录""#));
+        assert!(script
+            .contains(r#"_e("div",Cne,[_e("span",null,Ue(Ce(t)("menu.task_latest_list")),1)])"#));
+        assert!(script.contains(r#"job_task_list:"任务实例列表""#));
+        assert_eq!(
+            patch_execution_records(EXECUTION_RECORDS_LABEL.to_owned()),
+            EXECUTION_RECORDS_LABEL
+        );
     }
 
     #[test]
@@ -183,16 +255,30 @@ mod tests {
     #[test]
     fn adds_opendoc_to_the_console_routes_and_the_system_menu() {
         let script = entry().expect("embedded console bundle");
-        assert_eq!(script.matches(r#"path:"/manage/opendoc""#).count(), 2);
-        assert!(script
-            .contains(r#"src:"/ratchjob/opendoc",title:"OpenDoc",sandbox:"allow-same-origin""#));
-        assert!(script
-            .contains(r#"path:"/manage/appmonitor"},{name:"OpenDoc",path:"/manage/opendoc"}"#));
+        assert_eq!(script.matches(r#"path:"/docs""#).count(), 2);
+        assert!(
+            script.contains(r#"src:"/docs/content",title:"OpenDoc",sandbox:"allow-same-origin""#)
+        );
+        assert!(script.contains(r#"path:"/monitoring"},{name:"OpenDoc",path:"/docs"}"#));
+    }
+
+    #[test]
+    fn uses_root_history_and_canonical_page_paths() {
+        let script = entry().expect("embedded console bundle");
+        assert!(script.contains(r#"history:$te("/")"#));
+        assert!(script.contains(r#"{path:"/",name:"manage index""#));
+        assert!(script.contains(r#"Sd.push("/login?redirect_url=""#));
+        for &(old, new) in console_paths::PAGES {
+            assert!(script.contains(&format!(r#"path:"{new}""#)), "{new}");
+            if old != new {
+                assert!(!script.contains(&format!(r#""{old}""#)), "{old}");
+            }
+        }
     }
 
     #[test]
     fn rejects_missing_and_ambiguous_anchors() {
-        assert!(patch(CREATE).is_none());
-        assert!(patch(&format!("{CREATE}{PANEL}{PANEL}")).is_none());
+        assert!(patch("").is_none());
+        assert!(patch(&format!("{PANEL}{PANEL}")).is_none());
     }
 }

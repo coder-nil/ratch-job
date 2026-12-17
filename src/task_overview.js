@@ -20,7 +20,7 @@
     const url = `/ratchjob/api/console/v1/${resource}?${new URLSearchParams(params)}`;
     const response = await fetch(url, { signal, cache: 'no-store' });
     if (response.headers.get('no-login') === '1') {
-      location.assign(`/ratchjob/p/login?redirect_url=${encodeURIComponent(location.pathname + location.search)}`);
+      location.assign(`/login?redirect_url=${encodeURIComponent(location.pathname + location.search)}`);
       throw new Error('Session expired');
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -51,7 +51,7 @@
           <section><h2>${t.breakdown}</h2><ul class="task-overview-statuses">
             ${statuses.map(status => `<li data-status="${status}"><span>${t[status]}</span><strong>—</strong><div aria-hidden="true"><i></i></div></li>`).join('')}
           </ul></section>
-          <section><div class="task-overview-section-head"><h2>${t.recent}</h2><a href="/ratchjob/manage/task/latest">${t.history}</a></div>
+          <section><div class="task-overview-section-head"><h2>${t.recent}</h2><a href="/runs">${t.history}</a></div>
             <ul class="task-overview-recent"></ul>
           </section>
         </div>`;

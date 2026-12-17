@@ -191,27 +191,27 @@
 }
 
 /* 抽屉由 Naive UI 挂载到 body；仅调整复用的任务表单壳。 */
-.task-create-drawer .yRFZRW_fullWrap {
+.job-form-drawer .yRFZRW_fullWrap {
   position: relative;
   width: 100% !important;
   height: 100vh !important;
   height: 100dvh !important;
 }
-.task-create-drawer .yRFZRW_fullHeader {
+.job-form-drawer .yRFZRW_fullHeader {
   min-height: 56px;
   padding-inline: 4px 12px;
   border-color: #dce5f0;
 }
-.task-create-drawer .yRFZRW_title { font-size: 18px; font-weight: 650; }
-.task-create-drawer .yRFZRW_content { padding: clamp(12px, 3vw, 24px); }
-.task-create-drawer .yRFZRW_footer {
+.job-form-drawer .yRFZRW_title { font-size: 18px; font-weight: 650; }
+.job-form-drawer .yRFZRW_content { padding: clamp(12px, 3vw, 24px); }
+.job-form-drawer .yRFZRW_footer {
   padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
   border-color: #dce5f0;
 }
-.task-create-drawer button:focus-visible { outline: 2px solid #215dd7; outline-offset: 2px; }
+.job-form-drawer button:focus-visible { outline: 2px solid #215dd7; outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .n-drawer.task-create-drawer { transition-duration: 0s !important; }
+  .n-drawer.job-form-drawer { transition-duration: 0s !important; }
 }
 
 /* 首页统计独立于任务列表布局。 */

@@ -6,6 +6,7 @@
 use std::{collections::HashSet, hash::Hash, sync::Arc};
 
 use crate::common::constant::{EMPTY_STR, HTTP_METHOD_ALL, HTTP_METHOD_GET};
+use crate::web_config::console_paths::legacy_target;
 
 pub enum Resource {
     WebResource(&'static str),
@@ -47,9 +48,14 @@ impl ModuleResource {
         for item in resources {
             match item {
                 Resource::WebResource(r) => {
-                    web_resources.insert(r);
+                    web_resources.insert(legacy_target(r).unwrap_or(r));
                 }
                 Resource::Path(path, method) => {
+                    let path = if method == HTTP_METHOD_GET {
+                        legacy_target(path).unwrap_or(path)
+                    } else {
+                        path
+                    };
                     path_resources.insert(PathResource { path, method });
                 }
             }
@@ -426,5 +432,36 @@ impl UserRoleHelper {
 
     pub fn match_url_by_base(path: &str, method: &str) -> bool {
         M_BASE.match_url(path, method)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_pages_preserve_role_permissions() {
+        for role in [UserRole::Visitor, UserRole::Developer, UserRole::Manager] {
+            let resources = role.get_web_resources();
+            for path in [
+                "/",
+                "/executors",
+                "/jobs",
+                "/jobs/runs",
+                "/runs",
+                "/namespaces",
+                "/docs",
+            ] {
+                assert!(role.match_url(path, "GET"), "{role:?} {path}");
+                assert!(resources.contains(&path), "{role:?} {path}");
+                assert!(!role.match_url(path, "POST"), "{role:?} {path}");
+            }
+            assert_eq!(
+                role.match_url("/users", "GET"),
+                matches!(role, UserRole::Manager)
+            );
+            assert!(role.match_url("/ratchjob/api/console/v1/job/list", "GET"));
+        }
+        assert!(!UserRole::Visitor.match_url("/ratchjob/api/console/v1/job/update", "POST"));
     }
 }

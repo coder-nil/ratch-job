@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::future::{ready, Ready};
 use std::sync::Arc;
 
@@ -12,6 +11,7 @@ use crate::common::share_data::ShareData;
 use crate::user::actor_model::{UserManagerRaftResult, UserManagerReq};
 use crate::user::model::UserInfo;
 use crate::user::permission::{UserRole, UserRoleHelper};
+use crate::web_config::console_paths;
 use actix_http::{HttpMessage, StatusCode};
 use actix_web::{
     body::EitherBody,
@@ -23,7 +23,7 @@ use regex::Regex;
 
 lazy_static::lazy_static! {
     pub static ref IGNORE_CHECK_LOGIN: Vec<&'static str> = vec![
-        "/ratchjob/p/login", "/ratchjob/404",
+        console_paths::LOGIN, "/404",
         "/ratchjob/api/console/v1/login/login", "/ratchjob/api/console/v1/login/captcha",
     ];
     pub static ref STATIC_FILE_PATH: Regex= Regex::new(r"(?i).*\.(js|css|png|jpg|jpeg|bmp|svg)").unwrap();
@@ -81,7 +81,12 @@ where
 
     fn call(&self, request: ServiceRequest) -> Self::Future {
         let path = request.path();
-        let is_check_path = !IGNORE_CHECK_LOGIN.contains(&path) && !STATIC_FILE_PATH.is_match(path);
+        // Legacy GET routes only redirect; authorization still applies at the destination.
+        let legacy_redirect = request.method() == actix_web::http::Method::GET
+            && console_paths::legacy_target(path).is_some();
+        let is_check_path = !legacy_redirect
+            && !IGNORE_CHECK_LOGIN.contains(&path)
+            && !STATIC_FILE_PATH.is_match(path);
         let is_page = !API_PATH.is_match(path);
         let token = if let Some(ck) = request.cookie(CONSOLE_TOKEN_COOKIE_KEY) {
             ck.value().to_owned()
@@ -130,7 +135,9 @@ where
                 } else {
                     //已登录没有权限
                     let response = if is_page {
-                        let move_url = format!("/ratchjob/nopermission?path={}", request.path());
+                        let query = serde_urlencoded::to_string([("path", request.path())])
+                            .unwrap_or_default();
+                        let move_url = format!("{}?{query}", console_paths::FORBIDDEN);
                         HttpResponse::Ok()
                             .insert_header(("Location", move_url))
                             .status(StatusCode::FOUND)
@@ -149,23 +156,13 @@ where
             } else {
                 //没有登录
                 let response = if is_page {
-                    let move_url =
-                        if request.path() == "/ratchjob/p/login" || request.path() == "/p/login" {
-                            format!("{}?{}", request.path(), request.query_string())
-                        } else {
-                            let mut redirect_param = HashMap::new();
-                            if !request.query_string().is_empty() {
-                                redirect_param.insert(
-                                    "redirect_url",
-                                    format!("{}?{}", request.path(), request.query_string()),
-                                );
-                            } else {
-                                redirect_param.insert("redirect_url", request.path().to_owned());
-                            };
-                            let redirect_param =
-                                serde_urlencoded::to_string(&redirect_param).unwrap_or_default();
-                            format!("/ratchjob/p/login?{}", redirect_param)
-                        };
+                    let redirect = request
+                        .uri()
+                        .path_and_query()
+                        .map_or("/", |uri| uri.as_str());
+                    let query = serde_urlencoded::to_string([("redirect_url", redirect)])
+                        .unwrap_or_default();
+                    let move_url = format!("{}?{query}", console_paths::LOGIN);
                     HttpResponse::Ok()
                         .insert_header(("Location", move_url))
                         .status(StatusCode::FOUND)

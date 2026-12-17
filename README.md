@@ -56,7 +56,7 @@ tar -xvf ratchjob-x86_64-apple-darwin-v0.1.4.tar.gz
 
 windows 解压后直接运行 ratchjob.exe 即可。
 
-**注:** 默认配置启动后通过`http://127.0.0.1:8825/ratchjob/`可以访问ratch-job控制台。
+**注：** 默认配置启动后，通过 `http://127.0.0.1:8825/` 访问控制台。主要页面包括 `/login`（登录）、`/jobs`（任务列表）、`/jobs/runs`（单任务执行记录，使用 `jobId` 查询参数）、`/runs`（执行记录）、`/executors`（执行器）和 `/docs`（OpenDoc）。旧 `/ratchjob/` 页面链接会跳转到新地址，控制台 API 和 XXL-JOB 兼容接口保持原路径。
 
 
 #### 方式2: 通过docker 运行

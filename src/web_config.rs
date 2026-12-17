@@ -10,6 +10,7 @@ use mime_guess::from_path;
 use ratchjob_web_dist_wrap::get_embedded_file;
 use std::sync::Arc;
 
+pub(crate) mod console_paths;
 mod opendoc;
 
 fn handle_embedded_file_with_cache(path: &str) -> HttpResponse {
@@ -110,25 +111,52 @@ pub fn console_config(config: &mut ServiceConfig) {
 }
 pub fn console_page_config(config: &mut ServiceConfig) {
     config
-        .service(web::resource("/").route(web::get().to(index)))
         .service(icon)
         .service(assets)
-        .service(web::resource("/index.html").route(web::get().to(index)))
-        .service(web::resource("/404").route(web::get().to(index)))
-        .service(web::resource("/nopermission").route(web::get().to(index)))
-        .service(web::resource("/manage/{_:.*}").route(web::get().to(index)))
-        .service(web::resource("/p/{_:.*}").route(web::get().to(index)))
-        //new console path
-        .service(web::resource("/ratchjob").route(web::get().to(index)))
-        .service(web::resource("/ratchjob/").route(web::get().to(index)))
         .service(console_icon)
         .service(console_assets)
-        .service(web::resource("/ratchjob/index.html").route(web::get().to(index)))
-        .service(web::resource("/ratchjob/404").route(web::get().to(index)))
-        .service(web::resource("/ratchjob/nopermission").route(web::get().to(index)))
-        .service(web::resource("/ratchjob/opendoc").route(web::get().to(opendoc::page)))
-        .service(web::resource("/ratchjob/manage/{_:.*}").route(web::get().to(index)))
-        .service(web::resource("/ratchjob/p/{_:.*}").route(web::get().to(index)));
+        .route(console_paths::DOC_CONTENT, web::get().to(opendoc::page));
+    for &(old, new) in console_paths::PAGES {
+        config.route(new, web::get().to(index));
+        if old != new {
+            config.route(old, web::get().to(redirect_legacy_page));
+        }
+        config.route(
+            &format!("/ratchjob{old}"),
+            web::get().to(redirect_legacy_page),
+        );
+    }
+    for path in [
+        "/index",
+        "/index.html",
+        "/manage",
+        "/manage/",
+        "/opendoc",
+        "/ratchjob",
+        "/ratchjob/",
+        "/ratchjob/index",
+        "/ratchjob/index.html",
+        "/ratchjob/manage",
+        "/ratchjob/manage/",
+        "/ratchjob/opendoc",
+    ] {
+        config.route(path, web::get().to(redirect_legacy_page));
+    }
+}
+
+async fn redirect_legacy_page(request: actix_web::HttpRequest) -> HttpResponse {
+    let Some(target) = console_paths::legacy_target(request.path()) else {
+        return HttpResponse::NotFound().finish();
+    };
+    let query = request.query_string();
+    let location = if query.is_empty() {
+        target.to_owned()
+    } else {
+        format!("{target}?{query}")
+    };
+    HttpResponse::PermanentRedirect()
+        .insert_header((actix_web::http::header::LOCATION, location))
+        .finish()
 }
 
 #[cfg(test)]
@@ -149,9 +177,7 @@ mod tests {
                 .configure(console_page_config),
         )
         .await;
-        let request = test::TestRequest::get()
-            .uri("/ratchjob/opendoc")
-            .to_request();
+        let request = test::TestRequest::get().uri("/docs/content").to_request();
         let response = test::call_service(&app, request).await;
         assert_eq!(response.status(), 200);
         assert_eq!(
@@ -170,9 +196,7 @@ mod tests {
         assert!(html.contains(r##"href="#section-2""##));
         assert!(html.contains(r#"<h2 id="section-2">"#));
 
-        let request = test::TestRequest::get()
-            .uri("/ratchjob/manage/opendoc")
-            .to_request();
+        let request = test::TestRequest::get().uri("/docs").to_request();
         let response = test::call_service(&app, request).await;
         assert_eq!(response.status(), 200);
         let body = test::read_body(response).await;
@@ -181,18 +205,41 @@ mod tests {
             .contains(task_drawer::PATCHED_ENTRY));
 
         use crate::user::permission::UserRoleHelper;
-        for path in ["/ratchjob/manage/opendoc", "/ratchjob/opendoc"] {
+        for path in ["/docs", "/docs/content"] {
             assert!(UserRoleHelper::match_url_by_base(path, "GET"));
             assert!(!UserRoleHelper::match_url_by_base(path, "POST"));
         }
     }
 
     #[actix_web::test]
+    async fn serves_canonical_pages_and_redirects_legacy_links() {
+        let app = test::init_service(App::new().configure(console_page_config)).await;
+        for &(_, new) in console_paths::PAGES {
+            let response =
+                test::call_service(&app, test::TestRequest::get().uri(new).to_request()).await;
+            assert_eq!(response.status(), 200, "{new}");
+        }
+        for (old, new) in [
+            ("/ratchjob/", "/"),
+            ("/manage/index", "/"),
+            (
+                "/ratchjob/manage/job/task?jobId=42&filter=a%2Bb",
+                "/jobs/runs?jobId=42&filter=a%2Bb",
+            ),
+            ("/ratchjob/p/login", "/login"),
+            ("/ratchjob/opendoc", "/docs/content"),
+        ] {
+            let response =
+                test::call_service(&app, test::TestRequest::get().uri(old).to_request()).await;
+            assert_eq!(response.status(), 308, "{old}");
+            assert_eq!(response.headers().get("Location").unwrap(), new);
+        }
+    }
+
+    #[actix_web::test]
     async fn serves_patched_console_with_isolated_lazy_assets() {
         let app = test::init_service(App::new().configure(console_page_config)).await;
-        let req = test::TestRequest::get()
-            .uri("/ratchjob/manage/namespace")
-            .to_request();
+        let req = test::TestRequest::get().uri("/namespaces").to_request();
         let response = test::call_service(&app, req).await;
         assert_eq!(response.status(), 200);
         assert_eq!(response.headers().get("Cache-Control").unwrap(), "no-cache");
