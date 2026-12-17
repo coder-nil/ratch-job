@@ -129,7 +129,8 @@
   gap: 7px;
   height: 48px;
   margin-top: 26px;
-  padding: 0 8px;
+  padding-right: 8px;
+  overflow: auto;
   border: 1px solid var(--login-field);
   border-radius: 8px;
   background: #fff;
