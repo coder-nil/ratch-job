@@ -15,7 +15,7 @@
 
 /* 登录页与导航共用分支调度标记。 */
 #app .sider-header::before,
-#app .container .wrap:has(.login_form) .header::before {
+#app .login-wordmark::before {
   content: "";
   display: inline-block;
   width: 32px;
@@ -25,46 +25,153 @@
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23215dd7'/%3E%3Cpath d='M7 16h5q4 0 4-4t4-4h5M12 16q4 0 4 4t4 4h5' fill='none' stroke='white' stroke-width='2'/%3E%3Cg fill='white'%3E%3Ccircle cx='7' cy='16' r='3'/%3E%3Ccircle cx='24' cy='8' r='3'/%3E%3Ccircle cx='24' cy='24' r='3'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
 }
 
-#app .container:has(.login_form) {
-  overflow: auto;
-  padding: 24px 16px;
-  background: radial-gradient(#d6e1ef 1px, transparent 1px) center / 22px 22px var(--canvas);
+/* 登录布局与表单独立于控制台页面和发行包的作用域类名。 */
+#app .console-login {
+  --login-muted: #526982;
+  --login-panel: #112b48;
+  --login-field: #8092aa;
+  display: grid;
+  min-height: 100vh;
+  min-height: 100svh;
+  place-items: center;
+  padding: clamp(16px, 4vw, 56px);
+  background: #edf2f7;
 }
 
-#app .container .wrap:has(> .login_form) {
-  width: min(400px, 100%);
-  min-width: 0;
-  height: auto;
-  margin: auto;
-  padding: clamp(20px, 5vw, 36px);
-  background: white;
+#app .login-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  width: min(100%, 1080px);
+  min-height: 570px;
+  overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: 0 18px 52px #152d4914;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 24px 64px #152d4917;
 }
 
-#app .container .wrap:has(> .login_form) .header {
-  background: transparent;
-  color: var(--ink);
-  height: auto;
-  line-height: 36px;
-  text-align: left;
-  font-size: 21px;
-  font-weight: 650;
-  margin-bottom: 24px;
+#app .login-brand-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  padding: clamp(32px, 4.4vw, 64px);
+  background: var(--login-panel);
+  color: #fff;
 }
 
-#app .login_form { padding: 0; border: 0; }
-#app .login_form .captcha_code { min-width: 0; }
-#app .login_btn {
-  height: 44px;
-  background: var(--accent);
-  border-radius: 7px;
-  font-weight: 600;
+#app .login-wordmark {
+  display: flex;
+  align-items: center;
   font-size: 16px;
+  font-weight: 650;
+  letter-spacing: .035em;
 }
-#app .login_btn:hover { background: #174cb7; }
-#app .login_btn:active { background: #143e90; }
+
+#app .login-wordmark::before {
+  flex: 0 0 36px;
+  height: 36px;
+  margin-right: 12px;
+}
+
+#app .login-brand-copy { margin-top: auto; }
+#app .login-brand-title {
+  margin: 0;
+  font-size: clamp(32px, 3.4vw, 48px);
+  font-weight: 650;
+  line-height: 1.14;
+  letter-spacing: -.035em;
+}
+#app :is(.login-brand-detail, .login-intro) {
+  margin: 12px 0 0;
+  font-size: 16px;
+  line-height: 1.6;
+}
+#app .login-brand-detail { max-width: 37ch; color: #c2d4ea; }
+#app .login-diagram { display: block; width: 100%; height: auto; }
+
+#app .login-form-panel {
+  display: grid;
+  place-items: center;
+  padding: clamp(28px, 5vw, 72px);
+}
+#app .login-form-content { width: min(100%, 360px); }
+#app #console-login-title {
+  margin: 0;
+  font-size: clamp(28px, 2.6vw, 36px);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -.025em;
+}
+#app .login-intro { color: var(--login-muted); }
+#app .login-form { margin-top: 28px; }
+#app .login-form .n-form-item-label { font-weight: 600; color: var(--ink); }
+#app .login-form .n-input {
+  --n-height: 48px !important;
+  --n-font-size: 16px !important;
+  --n-border: 1px solid var(--login-field) !important;
+  --n-placeholder-color: var(--login-muted) !important;
+  --n-border-radius: 8px !important;
+}
+#app .login-form .n-input:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+#app .login-captcha {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+}
+#app .login-captcha-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 48px;
+  margin-top: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--login-field);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+}
+#app .login-captcha-refresh img {
+  display: block;
+  width: clamp(64px, 16vw, 82px);
+  height: auto;
+  max-height: 44px;
+  object-fit: contain;
+}
+#app .login-captcha-refresh:hover { border-color: var(--accent); background: #f2f6fb; }
+
+#app .login-submit {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#app .login-submit:hover { background: #174cb7; }
+#app .login-submit:active { background: #143e90; }
+
+@media (max-width: 760px) {
+  #app .login-shell {
+    grid-template-columns: minmax(0, 1fr);
+    width: min(100%, 440px);
+    min-height: 0;
+    border-radius: 16px;
+  }
+  #app .login-brand-panel { padding: 16px clamp(20px, 6vw, 30px); }
+  #app :is(.login-brand-copy, .login-diagram) { display: none; }
+  #app .login-form-panel { padding: 28px clamp(20px, 6vw, 32px) 32px; }
+}
 
 /* 保留应用计算的顶栏高度、侧栏宽度和表格滚动区域。 */
 #app .header-wrap,

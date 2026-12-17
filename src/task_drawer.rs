@@ -13,6 +13,10 @@ pub(crate) const PATCHED_ENTRY: &str = "ratchjob/assets/console-v1/index-aa881da
 const HOME: &str = r#"const BX=Hn(OX,[["render",MX],["__scopeId","data-v-9fcf5222"]]);"#;
 const OVERVIEW: &str = r#"const BX=Hn(OX,[["render",function(){return _e("ratch-task-overview",{locale:this.$i18n.locale,key:this.$i18n.locale})}],["__scopeId","data-v-9fcf5222"]]);"#;
 
+// LoginPage setup remains in the distribution; replace only its renderer.
+const LOGIN_RENDER_START: &str = "function Ere(e,t,n,r,o,a){";
+const LOGIN_RENDER_END: &str = r#"const Tre=Hn(xre,[["render",Ere]"#;
+
 // Console header, LangSwitch and MoreSetting in the pinned distribution.
 const HEADER_TITLE: &str = r#"_e("div",{class:"sider-header"},"RATCH-JOB",-1)"#;
 const CONSOLE_TITLE: &str = r#"_e("div",{class:"sider-header"},"控制台",-1)"#;
@@ -48,6 +52,7 @@ pub(crate) fn entry() -> Option<&'static str> {
             let original = get_embedded_file(UPSTREAM_ENTRY)?;
             let script = patch(std::str::from_utf8(&original.data).ok()?)?;
             let script = patch_opendoc(patch_executor_access(patch_header(patch_overview(script))));
+            let script = patch_login(script);
             let script = patch_routes(patch_execution_records(script))?.replacen(
                 r#"namespace_management:"命名空间管理""#,
                 r#"namespace_management:"命名空间""#,
@@ -77,6 +82,26 @@ fn patch_overview(mut script: String) -> String {
     if script.matches(HOME).count() == 1 {
         script = script.replacen(HOME, OVERVIEW, 1);
         script.push_str(concat!("\n;", include_str!("task_overview.js")));
+    }
+    script
+}
+
+fn patch_login(mut script: String) -> String {
+    if script.matches(LOGIN_RENDER_START).count() != 1
+        || script.matches(LOGIN_RENDER_END).count() != 1
+    {
+        return script;
+    }
+    let start = script.find(LOGIN_RENDER_START).unwrap();
+    let end = script.find(LOGIN_RENDER_END).unwrap();
+    if start < end {
+        script.replace_range(
+            start..end + LOGIN_RENDER_END.len(),
+            concat!(
+                include_str!("console_login.js"),
+                r#"const Tre=Hn(xre,[["render",renderConsoleLogin]"#
+            ),
+        );
     }
     script
 }
@@ -202,12 +227,25 @@ mod tests {
         let script = entry().expect("embedded console bundle");
         assert!(!script.contains(HEADER_TITLE));
         assert_eq!(script.matches(CONSOLE_TITLE).count(), 1);
-        assert!(script.contains(r#""RATCH-JOB "+Ue(this.$t("login.login"))"#));
         assert!(!script.contains(LANG));
         assert!(!script.contains(MENU_PROPS));
         assert_eq!(script.matches(LANG_SEGMENTS).count(), 1);
         assert_eq!(script.matches(MENU_TRIGGER).count(), 1);
         assert_eq!(script.matches("accountMenuOpen:N(!1)").count(), 1);
+    }
+
+    #[test]
+    fn updates_the_login_renderer_without_replacing_form_setup() {
+        let script = entry().expect("embedded console bundle");
+        assert!(!script.contains(LOGIN_RENDER_START));
+        assert!(script.contains(r#"const Tre=Hn(xre,[["render",renderConsoleLogin]"#));
+        assert!(script
+            .contains("{model:s,captcha_img:a,rules:l,gen_captcha:c,submit:u,captcha_visible:i}"));
+        assert!(script.contains(r#"path:"/login",name:"login",meta:{title:"login"},component:Tre"#));
+        assert_eq!(
+            patch_login(LOGIN_RENDER_START.to_owned()),
+            LOGIN_RENDER_START
+        );
     }
 
     #[test]
