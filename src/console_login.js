@@ -1,5 +1,103 @@
-// Renderer for the pinned console bundle. The upstream component still owns
-// the form model, validation, CAPTCHA requests, authentication and redirects.
+// The pinned console bundle supplies Vue, its UI components and the login client.
+function setupConsoleLogin() {
+  const { t } = Fn();
+  const resources = il();
+  const redirect = sP().query.redirect_url || '/';
+  const message = Db();
+  window.$message = message;
+  const model = wr({ username: '', password: '', captcha: '' });
+  const captcha_visible = N(false);
+  const captcha_img = N('');
+  const busy = N(false);
+  let token = '';
+  const rules = Object.fromEntries(['username', 'password', 'captcha'].map((field) => [field, [{
+    required: true,
+    validator: (_, value) => value ? true : new Error(t(`login.need_${field}`)),
+    trigger: ['input', 'blur'],
+  }]]));
+
+  async function loadCaptcha(challenge) {
+    const response = await Ma.request({
+      method: 'get', url: '/ratchjob/api/console/v1/login/captcha', params: { challenge },
+    });
+    const nextToken = response.headers['captcha-token'];
+    if (!response.data?.success || !nextToken) throw new Error('CAPTCHA request failed');
+    token = nextToken;
+    captcha_visible.value = response.data.data != null;
+    captcha_img.value = captcha_visible.value ? `data:image/png;base64,${response.data.data}` : '';
+  }
+
+  async function refreshCaptcha() {
+    captcha_visible.value = true;
+    captcha_img.value = '';
+    model.captcha = '';
+    try {
+      await loadCaptcha(true);
+    } catch {
+      message.error(t('login.get_captcha_fail'));
+    }
+  }
+
+  async function gen_captcha() {
+    if (busy.value) return;
+    busy.value = true;
+    try {
+      await refreshCaptcha();
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function submit() {
+    if (busy.value) return;
+    for (const field of ['username', 'password']) {
+      if (!model[field]) {
+        message.error(t(`login.need_${field}`));
+        return;
+      }
+    }
+    if (captcha_visible.value) {
+      if (!captcha_img.value) return gen_captcha();
+      if (!model.captcha) {
+        message.error(t('login.need_captcha'));
+        return;
+      }
+    }
+    busy.value = true;
+    try {
+      if (!token) await loadCaptcha(false);
+      const response = await fa.login({
+        username: model.username,
+        password: bre(token.slice(0, 16), token.slice(16), model.password),
+        captcha: model.captcha,
+      });
+      if (response.data?.success) {
+        const result = await fa.getUserWebResources();
+        if (!result.data?.success) {
+          message.error(t('common.request_fail'));
+          return;
+        }
+        resources.update(result.data.data);
+        if (redirect === '/') await Sd.push(redirect);
+        else location.href = redirect;
+        return;
+      }
+      const code = response.data?.code;
+      const known = ['USER_CHECK_ERROR', 'CAPTCHA_CHECK_ERROR', 'LOGIN_LIMITE_ERROR'];
+      message.error(t(`login.${known.includes(code) ? code : 'LOGIN_UNKNOWN_ERROR'}`));
+      if (response.headers['captcha-required'] === 'true' || code === 'CAPTCHA_CHECK_ERROR') {
+        await refreshCaptcha();
+      }
+    } catch {
+      message.error(t('common.request_fail'));
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  return { model, rules, captcha_visible, captcha_img, busy, gen_captcha, submit };
+}
+
 function renderConsoleLogin(state) {
   const t = (key) => this.$t(key);
   const zh = this.$i18n.locale === 'zh';
@@ -78,15 +176,15 @@ function renderConsoleLogin(state) {
                 }, state.submit),
                 _e('button', {
                   type: 'button', class: 'login-captcha-refresh', title: refresh,
-                  'aria-label': refresh, onClick: state.gen_captcha,
+                  'aria-label': refresh, disabled: state.busy, onClick: state.gen_captcha,
                 }, [
-                  _e('img', { src: state.captcha_img, alt: '' }),
+                  state.captcha_img ? _e('img', { src: state.captcha_img, alt: '' }) : null,
                   _e('svg', { width: 16, height: 16, viewBox: '0 0 20 20', 'aria-hidden': 'true' }, [
                     _e('path', { d: 'M16.5 4v4h-4M16 8a6 6 0 1 0 .1 4', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
                   ]),
                 ]),
               ]) : null,
-              _e('button', { type: 'button', class: 'login-submit', onClick: state.submit }, text('登录', 'Sign in')),
+              _e('button', { type: 'button', class: 'login-submit', disabled: state.busy, onClick: state.submit }, text('登录', 'Sign in')),
             ],
           }),
         ]),

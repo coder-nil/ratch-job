@@ -182,14 +182,13 @@ ratchjob
 | RATCH_METRICS_LOG_INTERVAL_SECOND | 指标日志记录间隔(秒)，最小5秒 | 60 | 30 | 0.1.x |
 | RATCH_TASK_REQUEST_PARALLEL | 任务请求(协程)并行处理数 | 20 | 50 | 0.1.x |
 | RATCH_EXECUTOR_LOG_RESPONSE_MAX_BYTES | 单次读取执行器日志响应体最大字节数 | 5242880 | 10485760 | 0.2.x |
-| RATCH_CONSOLE_ENABLE_CAPTCHA | 控制台登陆是否启用验证码 | true | true | 0.1.5 |
+| RATCH_CONSOLE_ENABLE_CAPTCHA | 控制台登录失败后是否要求图形验证码 | true | true | 0.1.5 |
 | RATCH_CONSOLE_LOGIN_TIMEOUT | 控制台登陆session过期时间(秒) | 86400 | 86400 | 0.1.5 |
 | RATCH_INIT_ADMIN_USERNAME | 初始化管理员用户名 | admin | admin | 0.1.5 |
 | RATCH_INIT_ADMIN_PASSWORD | 初始化管理员密码 | admin | admin | 0.1.5 |
 | RATCH_JOB_TASK_LOG_LIMIT | 单个任务保留的日志条数限制，最小20 | 100 | 50 | 0.2.1 |
 
-
-
+启用图形验证码时，首次登录无需输入验证码。账号或密码错误后，服务端对同一账号和连接来源 IP 要求验证码，持续 5 分钟；再次输错账号或密码会延长该状态，登录成功后清除。通过反向代理访问时，连接来源 IP 为代理地址。此功能不替代登录限流。
 
 ### 二、 运行xxl-job执行器
 
